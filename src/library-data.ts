@@ -114,7 +114,7 @@ export async function fetchSnapshot(db:SupabaseClient,url:string,mode:ArticleMod
   }
   const {url:source,title,html,complete,note,archive}=await response.json();
   return {kind:'html',source,title,html:sanitizeArticle(html),hasReader:!html.startsWith(plainArticlePrefix),complete,note,
-    archive:isArticleArchive(archive)?await prepareArchive(archive):undefined};
+    archive:isArticleArchive(archive)?await prepareArchive(archive,db,session.user.id):undefined};
 }
 
 export async function saveLibrarySnapshot(db:SupabaseClient,owner:string,capture:Capture,snapshot:Snapshot) {

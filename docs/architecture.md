@@ -76,7 +76,9 @@ Only the active view is mounted. The first capture records the visible document 
 
 The archive digest participates in the import fingerprint. The browser uploads the immutable bundle to `<user-id>/archives/<version-fingerprint>.json` in private Storage before saving the version. Reopening verifies the digest and fingerprint. Archive-only imports store a bounded, escaped text fallback in the existing HTML column. Earlier Reader imports and saved text fallbacks remain readable when switching the deployment mode. The complete text used for annotations remains with the version. Reader-only deployments skip archive downloads.
 
-The saved frame is served by `/archive-frame`. Its HTTP policy permits inline CSS and embedded images and fonts. The parent sanitizes the archived DOM, handles external links, and reads selections. Publisher scripts are disabled.
+Direct MP4s referenced by a video element or its source children are stored outside the 12 MiB HTML bundle. The importer allows up to eight distinct MP4 requests, 16 MiB per file and 32 MiB per article, with a separate 30-second download deadline. It uses the same public-address and redirect checks as image capture. The authenticated import handler writes each validated file to `<user-id>/media/<sha256>.mp4` in private Storage before it returns the manifest. Identical files share an object within the account. A failed download leaves the original figure link and its poster when available.
+
+The saved frame is served by `/archive-frame`. Its HTTP policy permits inline CSS, embedded images and fonts, and local blob URLs for media. The parent sanitizes the archived DOM, handles external links, and reads selections. Near a player, it downloads the attachment with the signed-in account, verifies its byte count and SHA-256 digest, and supplies a blob URL for native playback. Publisher scripts are disabled.
 
 ## Data model and ownership
 
