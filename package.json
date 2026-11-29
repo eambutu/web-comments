@@ -10,6 +10,7 @@
     "import:preview": "node scripts/import-preview.mjs",
     "test:assets": "node scripts/import-preview.mjs --audit",
     "test:archive": "npm run build && node tests/archive-browser.mjs",
+    "test:canvas": "node tests/canvas-browser.mjs",
     "test:playground": "npm run build && node tests/playground-browser.mjs"
   },
   "dependencies": {
