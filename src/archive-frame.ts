@@ -1,9 +1,10 @@
 import createDOMPurify from 'dompurify';
-import type { ArticleArchive } from '../shared/article-archive';
+import { isArticleArchive, type ArticleArchive, type ReadArchiveVideo } from '../shared/article-archive';
+import { mountVideos } from './archive-videos';
 
-export function mountArchive(frame:HTMLIFrameElement,archive:ArticleArchive) {
+export function mountArchive(frame:HTMLIFrameElement,archive:ArticleArchive,readVideo?:ReadArchiveVideo) {
   const doc=frame.contentDocument;
-  if (!doc?.defaultView || !frame.hasAttribute('sandbox') || frame.sandbox.contains('allow-scripts') ||
+  if (!isArticleArchive(archive) || !doc?.defaultView || !frame.hasAttribute('sandbox') || frame.sandbox.contains('allow-scripts') ||
       (doc.location.pathname!=='/archive-frame' && doc.URL!=='about:srcdoc')) {
     throw Error('The saved layout frame is unavailable.');
   }
@@ -11,6 +12,8 @@ export function mountArchive(frame:HTMLIFrameElement,archive:ArticleArchive) {
   purifier.addHook('uponSanitizeAttribute',(node,event)=>{
     if (event.attrName==='src') {
       event.keepAttr=node.localName==='img' && /^data:image\/(?:jpeg|png|gif|webp|avif|svg\+xml);base64,/i.test(event.attrValue);
+    } else if (event.attrName==='poster') {
+      event.keepAttr=node.localName==='video' && /^data:image\/(?:jpeg|png|gif|webp|avif|svg\+xml);base64,/i.test(event.attrValue);
     } else if (node.localName==='use' && (event.attrName==='href' || event.attrName==='xlink:href')) {
       event.keepAttr=/^#[\w:.-]{1,255}$/.test(event.attrValue);
     } else if (event.attrName==='xlink:href') {
@@ -29,9 +32,9 @@ export function mountArchive(frame:HTMLIFrameElement,archive:ArticleArchive) {
     WHOLE_DOCUMENT:true,RETURN_DOM:true,
     ADD_TAGS:['use'],
     FORBID_TAGS:['script','noscript','iframe','frame','frameset','object','embed','base','meta','link',
-      'form','input','textarea','select','button','video','audio','source','track','template','foreignobject',
+      'form','input','textarea','select','button','audio','source','track','template','foreignobject',
       'animate','animatemotion','animatetransform','set'],
-    FORBID_ATTR:['srcdoc','srcset','background','ping','download','autofocus','contenteditable','action','formaction'],
+    FORBID_ATTR:['srcdoc','srcset','background','ping','download','autofocus','autoplay','contenteditable','action','formaction'],
   });
   // Plot generators keep glyphs and markers in defs and draw them with local use elements.
   for (const svg of html.querySelectorAll('svg')) {
@@ -48,6 +51,7 @@ export function mountArchive(frame:HTMLIFrameElement,archive:ArticleArchive) {
   const style=doc.createElement('style');
   style.textContent='::highlight(web-comments) {background:#ffe18a;color:#222}';
   doc.head.append(style);
+  if (doc.querySelector('video')) mountVideos(frame,archive.videos ?? [],readVideo);
 
   function visit(event:MouseEvent) {
     const link=(event.target as Element|null)?.closest?.('a');

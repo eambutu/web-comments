@@ -28,10 +28,11 @@ export async function articleSnapshots(source:string,url:URL,load:LoadAsset,mode
     if (audit) audit.errors.archive=describeFailure(error);
     return null;
   });
-  if (reader) return {...reader,archive:archive?.bundle ?? null};
+  const attachments=archive?.videoFiles.length?{videoFiles:archive.videoFiles}:{};
+  if (reader) return {...reader,archive:archive?.bundle ?? null,...attachments};
   if (!archive?.textFallback) throw readerError ?? new ImportError('This page could not be saved in its original layout.');
   return {kind:'html' as const,url:url.href,title:archive.title,html:archive.textFallback,
-    complete:!archive.note,note:archive.note,archive:archive.bundle};
+    complete:!archive.note,note:archive.note,archive:archive.bundle,...attachments};
 }
 
 const htmlContentTypes=['text/html','application/xhtml+xml','text/plain'];
@@ -54,7 +55,10 @@ export async function importDocument(input:string,mode:ArticleMode='reader',audi
       const raw=decoder.decode(body);
       const markup=contentType==='text/plain'?'<article><pre>'+escapeArticleText(raw)+'</pre></article>':raw;
       sourceReady=true;
-      return await articleSnapshots(markup,source,loadPublicAssets(assetSignal,audit,read),mode,audit);
+      // Video downloads start after static assets and have a separate, bounded deadline.
+      let videoDeadline:AbortSignal|undefined;
+      const videoSignal=()=>replay?signal:(videoDeadline ??= AbortSignal.timeout(30000));
+      return await articleSnapshots(markup,source,loadPublicAssets(assetSignal,audit,read,videoSignal),mode,audit);
     }
     throw new ImportError('Use a public HTML page or a direct PDF link.');
   } catch (error) {

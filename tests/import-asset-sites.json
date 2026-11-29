@@ -2,7 +2,8 @@
   {
     "url": "https://jiaxin-wen.github.io/blog/reward-hacking-propensity.html",
     "headings": ["Generalization Science I: Reward Hacking Propensity"],
-    "images": ["figures/rh/fig_toy_example.png"]
+    "images": ["figures/rh/fig_toy_example.png"],
+    "videos": ["figures/rh/explainer.mp4", "figures/rh/kernel_transcripts.mp4", "figures/rh/boat_hacking_step44.mp4", "figures/rh/boat_student10k_lagoon_x6b.mp4"]
   },
   {
     "url": "https://openai.com/index/an-alien-mind/",

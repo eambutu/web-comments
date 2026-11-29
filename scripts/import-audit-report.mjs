@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 export const escape=value=>String(value).replace(/[&<>"']/g,char=>({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;',
 }[char]));
@@ -12,13 +14,60 @@ export function checkSite(site,layout,doc,assets) {
   const normalize=value=>value.trim().replace(/\s+/g,' ').toLowerCase();
   const headings=new Set(Array.from(doc.querySelectorAll('h1,h2,h3,h4,h5,h6'),el=>normalize(el.textContent)));
   const images=new Set(assets.filter(a=>a.layout===layout && a.kind==='image' && a.outcome==='saved').map(a=>a.source));
+  const videos=new Set(assets.filter(a=>a.layout===layout && a.kind==='video' && a.outcome==='saved').map(a=>a.source));
   return [
     ...(site.headings ?? []).map(heading=>({layout,kind:'heading',expected:heading,passed:headings.has(normalize(heading))})),
     ...(site.images ?? []).map(image=>{
       const expected=new URL(image,site.url).href;
       return {layout,kind:'image',expected,passed:images.has(expected)};
     }),
+    ...(layout==='archive'?site.videos ?? []:[]).map(video=>{
+      const expected=new URL(video,site.url).href;
+      return {layout,kind:'video',expected,passed:videos.has(expected)};
+    }),
   ];
+}
+
+// Poll from the test runner. The saved iframe disables publisher scripts and DOM timers.
+export async function inspectVideos(body) {
+  const top=await body.evaluate(el=>el.ownerDocument.defaultView.scrollY);
+  const results=[];
+  const players=await body.locator('video[data-wc-video]').elementHandles();
+  for (const player of players) {
+    const {digest,label,muted}=await player.evaluate(v=>({
+      digest:v.dataset.wcVideo,label:v.getAttribute('aria-label') || v.closest('figure')?.id || 'Video',muted:v.muted,
+    }));
+    const row={digest,label};
+    results.push(row);
+    async function waitFor(condition,action) {
+      const deadline=Date.now()+8000;
+      while (Date.now()<deadline) {
+        const state=await player.evaluate(v=>({connected:v.isConnected,error:v.error?.message,ready:v.readyState,
+          time:v.currentTime,duration:v.duration,width:v.videoWidth,seeking:v.seeking}));
+        if (!state.connected || state.error) throw Error(state.error || 'The saved video became unavailable.');
+        if (condition(state)) return state;
+        await delay(40);
+      }
+      throw Error('Timed out trying to '+action+' the saved MP4.');
+    }
+    try {
+      await player.evaluate(v=>v.scrollIntoView({block:'center',behavior:'instant'}));
+      const {duration,time}=await waitFor(s=>s.ready>=1 && s.width>0 && Number.isFinite(s.duration),'load');
+      row.duration=duration;
+      await player.evaluate(v=>{v.muted=true;void v.play().catch(()=>{});});
+      await waitFor(s=>s.ready>=2 && s.time>time,'play');
+      row.played=true;
+      await player.evaluate(v=>{v.pause();v.currentTime=v.duration/2;});
+      await waitFor(s=>!s.seeking && Math.abs(s.time-duration/2)<0.1 && s.ready>=2,'seek');
+      row.seeked=true;
+    } catch (error) { row.error=error.message; }
+    finally {
+      await player.evaluate((v,muted)=>{v.pause();if (v.readyState>=1) v.currentTime=0;v.muted=muted;},muted);
+      await player.dispose();
+    }
+  }
+  await body.evaluate((el,y)=>el.ownerDocument.defaultView.scrollTo({top:y,behavior:'instant'}),top);
+  return results;
 }
 
 // Playwright serializes this function into the Reader document or the saved frame.
@@ -59,9 +108,13 @@ export function auditBody(row) {
     escape([issue.source,issue.context].filter(Boolean).join(' · '))+'</li>').join('')+'</ul>':'';
   const hidden=row.hiddenImages?.length?'<h2>Decoded images hidden at the preview width</h2><ul>'+row.hiddenImages.map(image=>
     '<li>'+escape(image.layout==='reader'?'Reader':'Saved layout')+' · '+escape(image.source || image.context)+' · '+escape(image.detail)+'</li>').join('')+'</ul>':'';
+  const videos=row.archiveRendered?.videos;
+  const playback=videos?.length?'<h2>Saved video playback</h2><table><thead><tr><th>Video</th><th>Duration</th><th>Playback and seek</th></tr></thead><tbody>'+
+    videos.map(v=>'<tr><td>'+escape(assets.find(a=>a.digest===v.digest)?.source || v.label)+'</td><td>'+
+      (Number.isFinite(v.duration)?v.duration.toFixed(2)+' s':'—')+'</td><td>'+escape(v.error || 'Played and sought to midpoint')+'</td></tr>').join('')+'</tbody></table>':'';
   const checks=row.checks?.length?'<h2>Expected article content</h2><ul>'+row.checks.map(check=>'<li>'+
     (check.passed?'Found':'Missing')+' · '+(check.layout==='reader'?'Reader':'Saved layout')+' · '+escape(check.kind)+' · '+escape(check.expected)+'</li>').join('')+'</ul>':'';
-  return header+(row.error?'<p>'+escape(row.error)+'</p>':'')+checks+browser+hidden+'<p>Counts are uses of assets in the supplied HTML and its processed stylesheets. An image used twice can appear twice. '+
+  return header+(row.error?'<p>'+escape(row.error)+'</p>':'')+checks+browser+playback+hidden+'<p>Counts are uses of assets in the supplied HTML and its processed stylesheets. An image used twice can appear twice. '+
     'Content first created by publisher scripts is outside this inventory.</p>'+
     ['reader','archive'].map(layout=>{
       const name=layout==='reader'?'Reader':'Saved layout';

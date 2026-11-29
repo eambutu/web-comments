@@ -6,6 +6,7 @@ import { plainArticleHtml } from '../shared/article-mode';
 import { inlineSvg, rasterMime } from './article-image';
 import { describeFailure, type AssetKind, type LoadAsset, type ArticleAsset } from './public-document';
 import { assetContext, assetSource, auditSvgReferences, mediaSource, type ImportAudit } from './import-audit';
+import { captureVideos, prepareVideos } from './archive-video';
 
 function webUrl(value:string|null,base:URL) {
   if (!value?.trim()) return null;
@@ -38,7 +39,7 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
   }
   if (document.querySelectorAll('*').length>20000) return failed('element-limit','The source exceeded 20000 elements.');
   const title=(document.querySelector('h1')?.textContent?.trim() || document.title?.trim() || address.hostname).slice(0,350);
-  const omittedMedia=!!document.querySelector('video,audio,canvas,iframe,frame,object,embed');
+  const omittedMedia=!!document.querySelector('audio,canvas,iframe,frame,object,embed');
   const base=webUrl(document.querySelector('base[href]')?.getAttribute('href') ?? null,address) ?? address;
   const missing=new Set<string>();
   const resources=new Map<string,Promise<ArticleAsset|null>>();
@@ -180,7 +181,7 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
 
   const stripped='script,noscript,iframe,frame,frameset,object,embed,portal,base,meta,template,foreignObject,animate,animateMotion,animateTransform,set,form,input,select,textarea,button';
   if (audit) {
-    for (const media of document.querySelectorAll('video,audio,canvas,iframe,frame,object,embed')) {
+    for (const media of document.querySelectorAll('audio,canvas,iframe,frame,object,embed')) {
       audit.record('archive','media',mediaSource(media,base),assetContext(media),'omitted','interactive-media',
         'The saved frame removes '+media.localName+(media.hasAttribute('poster')?' and tries its poster as a separate image.':'.'));
     }
@@ -190,18 +191,18 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     }
   }
   document.querySelectorAll(stripped).forEach(node=>node.remove());
-  for (const media of document.querySelectorAll('video,audio,canvas')) {
+  for (const media of document.querySelectorAll('audio,canvas')) {
     const poster=media.getAttribute('poster');
-    if (poster) {
-      const image=document.createElement('img');
-      for (const attr of ['style','class','id','width','height']) {
-        if (media.hasAttribute(attr)) image.setAttribute(attr,media.getAttribute(attr)!);
-      }
-      image.setAttribute('src',poster);
-      image.setAttribute('alt',media.getAttribute('aria-label') ?? 'Video poster');
-      media.replaceWith(image);
-    } else media.remove();
+    if (!poster) { media.remove();continue; }
+    const image=document.createElement('img');
+    for (const attr of ['style','class','id','width','height']) {
+      if (media.hasAttribute(attr)) image.setAttribute(attr,media.getAttribute(attr)!);
+    }
+    image.setAttribute('src',poster);
+    image.setAttribute('alt',media.getAttribute('aria-label') ?? 'Video poster');
+    media.replaceWith(image);
   }
+  const players=prepareVideos(document,base,address);
   let textFallback:string|null=null;
   if (wantTextFallback) {
     // Capture plain text before inlining binary assets. Historical clients can
@@ -209,7 +210,7 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     const body=document.body.cloneNode(true) as HTMLElement;
     body.querySelectorAll('style,svg,template,[hidden]').forEach(node=>node.remove());
     const text=body.innerText.trim();
-    if (!text && !body.querySelector('img')) return failed('empty-layout','No static article text or image remained.');
+    if (!text && !body.querySelector('img,video')) return failed('empty-layout','No article text, image or video remained.');
     textFallback=plainArticleHtml(text);
   }
   const images=new Map<Element,string>();
@@ -221,6 +222,8 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
         element.getAttribute('src') || srcset?.split(',')[0]?.trim().split(/\s+/)[0];
       if (raw) images.set(element,raw);
       else audit?.record('archive','image','(no URL)',assetContext(element),'missing','no-image-source','The image had no supported source attribute.');
+    } else if (element.localName==='video' && element.hasAttribute('poster')) {
+      images.set(element,element.getAttribute('poster')!);
     } else if (audit && element.localName==='svg') {
       audit.record('archive','image','inline SVG',assetContext(element),'saved','inline-svg','Kept vector markup for frame sanitization.');
       auditSvgReferences(audit,'archive',element,base);
@@ -257,10 +260,11 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     }));
     // Apply the byte budget in DOM order even when downloads finish out of order.
     for (const [image,raw] of batch) {
-      const data=await dataUrl(raw,base,'image',audit?assetContext(image):'',true);
+      const attribute=image.localName==='video'?'poster':'src';
+      const data=await dataUrl(raw,base,'image',audit?assetContext(image):'',attribute==='src');
       image.removeAttribute('loading');
-      if (data) image.setAttribute('src',data);
-      else image.removeAttribute('src');
+      if (data) image.setAttribute(attribute,data);
+      else image.removeAttribute(attribute);
     }
   }
   document.querySelectorAll('source,track').forEach(node=>node.remove());
@@ -302,10 +306,12 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
       node.removeAttribute('style');
     }
   }
+  const videoFiles=await captureVideos(players,load,missing,audit);
   const html='<!doctype html>'+document.documentElement.outerHTML;
   if (Buffer.byteLength(html)>maxArchiveBytes) return failed('archive-bytes','The final saved layout exceeded 12 MiB.');
   const note=[omittedMedia?'Embedded media can be opened on the original page.':'',
     missing.size?'Some source assets could not be saved.':''].filter(Boolean).join(' ');
   const bundle:ArticleArchive={version:1,html,missingAssets:missing.size};
-  return {bundle,title,note,textFallback};
+  if (videoFiles.length) bundle.videos=videoFiles.map(file=>file.video);
+  return {bundle,title,note,textFallback,videoFiles};
 }

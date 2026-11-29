@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { parseHTML } from 'linkedom';
 import sharp from 'sharp';
 import { articleSnapshots, assetSizeLimit, budgetAssets, ImportAudit, ImportError } from '../dist/import-document.js';
 
@@ -13,6 +15,8 @@ const article=body=>'<html><head><link rel="stylesheet" href="/theme.css"></head
   '<h1>Import asset fixture</h1><p>This passage provides readable article text.</p>'+body+'</article>'+
   '<nav><img src="/logo.png" alt="Navigation logo"></nav></body></html>';
 const png=await sharp({create:{width:3,height:2,channels:3,background:'orange'}}).png().toBuffer();
+const mp4=await readFile(new URL('./fixtures/motion.mp4',import.meta.url));
+const digest=createHash('sha256').update(mp4).digest('hex');
 const withBytes=(url,body,contentType)=>({url,body,contentType});
 const observed=(audit,layout,code)=>audit.assets.filter(a=>a.layout===layout && a.code===code);
 
@@ -26,6 +30,7 @@ test('the two layouts explain images, video posters, canvas, publisher CSS and f
   const requests=[];
   const fetch=async (url,kind)=>{
     requests.push(url.href);
+    if (kind==='video') return withBytes(url,mp4,'video/mp4');
     if (url.pathname==='/missing.png') throw new ImportError('The source did not provide a public document (HTTP 404).',422,'http-status');
     if (url.pathname==='/not-image.png') assetSizeLimit(kind,'text/html');
     if (url.pathname==='/corrupt.png') return withBytes(url,Buffer.from('unrecognized image'),'image/png');
@@ -43,7 +48,7 @@ test('the two layouts explain images, video posters, canvas, publisher CSS and f
     assert.equal(observed(audit,layout,'http-status')[0].source,page.origin+'/missing.png');
     assert.match(observed(audit,layout,'http-status')[0].detail,/404/);
     assert.match(observed(audit,layout,'unsupported-content-type')[0].detail,/text\/html/);
-    assert.deepEqual(observed(audit,layout,'interactive-media').map(x=>x.context),['#vid-explainer','#anim-rollouts']);
+    assert.deepEqual(observed(audit,layout,'interactive-media').map(x=>x.context),layout==='reader'?['#vid-explainer','#anim-rollouts']:['#anim-rollouts']);
     assert.equal(observed(audit,layout,'svg-reference')[0].outcome,'omitted');
     assert.ok(audit.assets.some(x=>x.layout===layout && x.outcome==='saved' && x.source.endsWith('fig_toy_example.png') && x.context.includes('#fig-2')));
   }
@@ -53,9 +58,69 @@ test('the two layouts explain images, video posters, canvas, publisher CSS and f
   assert.equal(observed(audit,'reader','reader-styling').length,1);
   assert.equal(observed(audit,'archive','dns')[0].source,'https://cdn.example.org/layout/face.woff2');
   assert.ok(audit.assets.some(a=>a.layout==='archive' && a.source==='https://cdn.example.org/layout/paper.png' && a.outcome==='saved'));
-  assert.ok(observed(audit,'archive','embedded-image').some(x=>x.source.endsWith('/cover.jpg')));
-  assert.ok(!requests.some(u=>u.endsWith('.mp4') || u.includes('sprite.svg')));
+  assert.ok(observed(audit,'archive','embedded').some(x=>x.source.endsWith('/cover.jpg')));
+  assert.equal(observed(audit,'archive','mp4-attachment')[0].context,'#vid-explainer');
+  const player=parseHTML(snapshot.archive.html).document.querySelector('video');
+  assert.equal(player.getAttribute('data-wc-video'),digest);
+  assert.match(player.getAttribute('poster'),/^data:image\/png;base64,/);
+  assert.equal(requests.filter(u=>u.endsWith('.mp4')).length,1);
+  assert.ok(!requests.some(u=>u.includes('sprite.svg')));
   assert.deepEqual(snapshot,await run(undefined),'enabling diagnostics leaves the saved documents identical');
+});
+
+test('MP4 import tries alternate sources, deduplicates bytes and preserves a link and poster on failure',async()=>{
+  const markup='<figure id="working"><video autoplay onplay="x()" src="/truncated" poster="cover.png">'+
+    '<source type="video/webm" src="/skip"><source type="video/mp4; codecs=avc1" src="/movie"></video></figure>'+
+    '<video src="/movie#t=1"></video><video src="/same-bytes"></video>'+
+    '<figure id="lost"><video src="/missing" poster="cover.png"></video></figure>'+
+    '<figure id="invalid"><video><source src="file:///tmp/movie.mp4"></video></figure>';
+  const audit=new ImportAudit(),requests=[];
+  const snapshot=await articleSnapshots(article(markup),page,async (url,kind)=>{
+    if (kind==='image') return withBytes(url,png,'image/png');
+    if (kind!=='video') return null;
+    requests.push(url.pathname);
+    if (url.pathname==='/missing') throw new ImportError('HTTP 404',422,'http-status');
+    return withBytes(url,url.pathname==='/truncated'?mp4.subarray(0,-4):mp4,'application/octet-stream');
+  },'archive',audit);
+  const {document}=parseHTML(snapshot.archive.html);
+  assert.deepEqual(requests,['/truncated','/movie','/same-bytes','/missing']);
+  assert.deepEqual(snapshot.archive.videos,[{digest,bytes:mp4.length}]);
+  assert.deepEqual(snapshot.videoFiles,[{video:snapshot.archive.videos[0],body:mp4}]);
+  assert.equal(document.querySelectorAll('video[data-wc-video="'+digest+'"][controls][playsinline]').length,3);
+  assert.equal(document.querySelector('video[src],video[autoplay],video[onplay],source'),null);
+  assert.equal(document.querySelector('#lost a').getAttribute('href'),page.href+'#lost');
+  assert.match(document.querySelector('#lost img').getAttribute('src'),/^data:image\/png/);
+  assert.equal(document.querySelector('#invalid a').textContent,'Open video on original page');
+  assert.equal(observed(audit,'archive','unsupported-video').length,1);
+  assert.equal(observed(audit,'archive','http-status').length,1);
+  assert.equal(observed(audit,'archive','no-mp4-source').length,1);
+});
+
+test('MP4 limits apply separately from page assets to file size, total bytes and attempted URLs',async()=>{
+  const limit=assetSizeLimit('video','video/mp4');
+  assert.equal(limit,16*1024*1024);
+  assert.throws(()=>assetSizeLimit('video','text/html'),/Unsupported MP4/);
+  // Pad the tiny fixture with a legal top-level free-space box.
+  const large=Buffer.alloc(limit);
+  mp4.copy(large);
+  large.writeUInt32BE(limit-mp4.length,mp4.length);
+  large.write('free',mp4.length+4);
+  const other=Buffer.from(large);
+  other[other.length-1]=1;
+  const bodies=[Buffer.alloc(limit+1),large,other,mp4];
+  const audit=new ImportAudit();
+  const load=async (url,kind)=>kind==='video'?withBytes(url,bodies[Number(url.pathname.slice(1))],'video/mp4'):null;
+  const snapshot=await articleSnapshots(article(bodies.map((_,i)=>'<video src="/'+i+'"></video>').join('')),page,load,'archive',audit);
+  assert.deepEqual(snapshot.archive.videos.map(v=>v.bytes),[limit,limit]);
+  assert.equal(observed(audit,'archive','file-size-limit').length,1);
+  assert.equal(observed(audit,'archive','download-byte-limit').length,1);
+  let requests=0;
+  const countAudit=new ImportAudit();
+  const count=await articleSnapshots(article(Array.from({length:9},(_,i)=>'<video src="/clip'+i+'"></video>').join('')),page,
+    async (url,kind)=>{ if (kind!=='video') return null;requests++;return withBytes(url,mp4,'video/mp4'); },'archive',countAudit);
+  assert.equal(requests,8);
+  assert.equal(count.archive.videos.length,1);
+  assert.equal(observed(countAudit,'archive','resource-limit').length,1);
 });
 
 test('reports distinguish the image count, shared request budget, byte budget and deadline',async()=>{

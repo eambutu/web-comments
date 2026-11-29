@@ -26,10 +26,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --include=dev
-      - run: npx --no-install playwright-core install --with-deps chromium
+      # The hosted Ubuntu image includes Chrome with H.264 playback.
+      - run: /usr/bin/google-chrome --version
       - name: Capture Reader and Saved layout
         env:
           ARTICLE_URL: ${{ inputs.url }}
+          CHROMIUM_PATH: /usr/bin/google-chrome
         run: |
           args=(--screenshot)
           if [[ -n "$ARTICLE_URL" ]]; then args+=(-- "$ARTICLE_URL"); fi

@@ -1,10 +1,10 @@
 // Local preview instrumentation. No report is allocated or stored by the Library.
 export type Layout='reader'|'archive';
-export type AssetKind='image'|'style'|'font';
+export type AssetKind='image'|'style'|'font'|'video';
 export type Failure={code:string;detail:string};
 export type AssetEntry={
   layout:Layout;kind:AssetKind|'media';source:string;context:string;
-  outcome:'saved'|'missing'|'omitted';code:string;detail:string;
+  outcome:'saved'|'missing'|'omitted';code:string;detail:string;digest?:string;
 };
 
 export class ImportAudit {
@@ -17,9 +17,9 @@ export class ImportAudit {
   }
 
   record(layout:Layout,kind:AssetEntry['kind'],source:string,context:string,
-    outcome:AssetEntry['outcome'],code:string,detail:string) {
+    outcome:AssetEntry['outcome'],code:string,detail:string,digest?:string) {
     const failure=code==='unavailable'?this.downloads.get(kind+' '+source.split('#',1)[0]):undefined;
-    this.assets.push({layout,kind,source,context,outcome,...(failure ?? {code,detail})});
+    this.assets.push({layout,kind,source,context,outcome,...(failure ?? {code,detail}),...(digest?{digest}:{})});
   }
 }
 

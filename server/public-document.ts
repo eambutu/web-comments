@@ -4,6 +4,7 @@ import { request as httpsRequest } from 'node:https';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import ipaddr from 'ipaddr.js';
 import { maxArticleImageBytes } from './article-image';
+import { maxArticleVideoBytes, maxArticleVideos, maxVideoBytes } from '../shared/article-archive';
 import type { AssetKind, Failure, ImportAudit } from './import-audit';
 
 export type { AssetKind } from './import-audit';
@@ -126,9 +127,14 @@ const acceptAsset:Record<AssetKind,string>={
   image:'image/avif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml',
   style:'text/css',
   font:'font/woff2,font/woff,font/ttf,font/otf,application/octet-stream;q=0.5',
+  video:'video/mp4,application/mp4;q=0.9,application/octet-stream;q=0.5',
 };
 
 export function assetSizeLimit(kind:AssetKind,type:string) {
+  if (kind==='video') {
+    if (['video/mp4','application/mp4','application/octet-stream'].includes(type)) return maxVideoBytes;
+    throw new ImportError('Unsupported MP4 content type: '+(type || '(none)')+'.',422,'unsupported-content-type');
+  }
   if ((kind==='image' && !imageContentType.test(type) && type!=='image/svg+xml') || (kind==='style' && type!=='text/css') ||
       (kind==='font' && !/^(font\/|application\/(?:font|x-font|octet-stream|vnd\.ms-fontobject))/.test(type))) {
     throw new ImportError('Unsupported '+kind+' content type: '+(type || '(none)')+'.',422,'unsupported-content-type');
@@ -136,41 +142,45 @@ export function assetSizeLimit(kind:AssetKind,type:string) {
   return kind==='image'?maxArticleImageBytes:kind==='style'?512000:1024*1024;
 }
 
-export function loadPublicAssets(signal:AbortSignal,audit?:ImportAudit,read=download):LoadAsset {
-  return budgetAssets(async (url,kind)=>read(importUrl(url.href),signal,acceptAsset[kind],
-    type=>assetSizeLimit(kind,type)),signal,audit);
+export function loadPublicAssets(signal:AbortSignal,audit?:ImportAudit,read=download,videoSignal=()=>signal):LoadAsset {
+  return budgetAssets(async (url,kind)=>read(importUrl(url.href),kind==='video'?videoSignal():signal,acceptAsset[kind],
+    type=>assetSizeLimit(kind,type)),signal,audit,videoSignal);
 }
 
-export function budgetAssets(load:LoadAsset,signal:AbortSignal,audit?:ImportAudit):LoadAsset {
-  let total=0;
-  let accounted=Promise.resolve();
-  const cached=new Map<string,Promise<ArticleAsset|null>>();
+export function budgetAssets(load:LoadAsset,signal:AbortSignal,audit?:ImportAudit,videoSignal=()=>signal):LoadAsset {
+  function pool(bytes:number,count:number,detail:string) {
+    return {bytes,count,detail,total:0,accounted:Promise.resolve(),cached:new Map<string,Promise<ArticleAsset|null>>()};
+  }
+  const assets=pool(16*1024*1024,80,'The 16 MiB shared download budget was exhausted.');
+  const videos=pool(maxArticleVideoBytes,maxArticleVideos,'The 32 MiB MP4 download budget was exhausted.');
   return async (url,kind)=>{
+    const group=kind==='video'?videos:assets;
+    const deadline=kind==='video'?videoSignal():signal;
     const key=kind+' '+url.href;
-    let item=cached.get(key);
+    let item=group.cached.get(key);
     if (!item) {
-      const budget={code:'download-byte-limit',detail:'The 16 MiB shared download budget was exhausted.'};
-      if (signal.aborted || cached.size>=80 || total>=16*1024*1024) {
-        audit?.downloadFailed(kind,url,signal.aborted?describeFailure(signal.reason,signal):
-          cached.size>=80?{code:'resource-limit',detail:'The import reached 80 distinct asset requests.'}:budget);
+      const budget={code:'download-byte-limit',detail:group.detail};
+      if (deadline.aborted || group.cached.size>=group.count || group.total>=group.bytes) {
+        audit?.downloadFailed(kind,url,deadline.aborted?describeFailure(deadline.reason,deadline):
+          group.cached.size>=group.count?{code:'resource-limit',detail:'The import reached '+group.count+' distinct requests in this budget.'}:budget);
         return null;
       }
       const pending=load(url,kind).catch(error=>{
-        audit?.downloadFailed(kind,url,describeFailure(error,signal));
+        audit?.downloadFailed(kind,url,describeFailure(error,deadline));
         return null;
       });
       // Downloads run concurrently. Assign the budget in request order so slow
       // figures have the same priority across repeated captures.
-      item=accounted.then(async ()=>{
+      item=group.accounted.then(async ()=>{
         const asset=await pending;
         if (!asset) return null;
-        total+=asset.body.length;
-        if (total<=16*1024*1024) return asset;
+        group.total+=asset.body.length;
+        if (group.total<=group.bytes) return asset;
         audit?.downloadFailed(kind,url,budget);
         return null;
       });
-      accounted=item.then(()=>{});
-      cached.set(key,item);
+      group.accounted=item.then(()=>{});
+      group.cached.set(key,item);
     }
     return item;
   };

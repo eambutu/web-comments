@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { isArticleArchive, maxArchiveBytes, type ArticleArchive } from '../shared/article-archive';
+import { isArticleArchive, maxArchiveBytes, videoPath, type ArticleArchive, type ReadArchiveVideo } from '../shared/article-archive';
 import { hash } from './model';
 import { upload } from './client';
 
@@ -8,13 +8,22 @@ export type SavedArchive={
   digest:string;
   file:Blob;
   path?:string;
+  readVideo:ReadArchiveVideo;
 };
 
 export const archivePath=(owner:string,fingerprint:string)=>owner+'/archives/'+fingerprint+'.json';
 
-export async function prepareArchive(bundle:ArticleArchive):Promise<SavedArchive> {
+function videoReader(db:SupabaseClient,owner:string):ReadArchiveVideo {
+  return async video=>{
+    const {data,error}=await db.storage.from('web-comments').download(videoPath(owner,video.digest));
+    if (error) throw error;
+    return data;
+  };
+}
+
+export async function prepareArchive(bundle:ArticleArchive,db:SupabaseClient,owner:string):Promise<SavedArchive> {
   const serialized=JSON.stringify(bundle);
-  return {bundle,digest:await hash(serialized),file:new Blob([serialized],{type:'application/json'})};
+  return {bundle,digest:await hash(serialized),file:new Blob([serialized],{type:'application/json'}),readVideo:videoReader(db,owner)};
 }
 
 export async function storeArchive(db:SupabaseClient,owner:string,fingerprint:string,archive:SavedArchive) {
@@ -33,5 +42,5 @@ export async function loadArchive(db:SupabaseClient,owner:string,fingerprint:str
   const serialized=await file.text();
   const bundle:unknown=JSON.parse(serialized);
   if (!isArticleArchive(bundle)) throw new Error('The saved layout has an unsupported format.');
-  return {bundle,file,digest:await hash(serialized),path};
+  return {bundle,file,digest:await hash(serialized),path,readVideo:videoReader(db,owner)};
 }

@@ -5,7 +5,7 @@ import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseHTML } from 'linkedom';
-import { auditBody, checkSite, escape, inspectImages, summarizeAudit } from './import-audit-report.mjs';
+import { auditBody, checkSite, escape, inspectImages, inspectVideos, summarizeAudit } from './import-audit-report.mjs';
 import { harDownloader } from './import-har.mjs';
 
 const { values, positionals }=parseArgs({
@@ -50,7 +50,7 @@ async function localAsset(url,kind,source) {
     bytes=await readFile(join(resolve(values.images),basename(url.pathname))).catch(()=>null);
   }
   if (!bytes) return null;
-  const contentType=kind==='style'?'text/css':kind==='font'?'font/'+extension.slice(1):
+  const contentType=kind==='video'?(extension==='.mp4'?'video/mp4':'application/octet-stream'):kind==='style'?'text/css':kind==='font'?'font/'+extension.slice(1):
     extension==='.svg'?'image/svg+xml':extension==='.jpg'?'image/jpeg':'image/'+extension.slice(1);
   return {body:bytes,url,contentType};
 }
@@ -80,7 +80,7 @@ try {
   const har=values.har?await harDownloader(values.har,{importUrl,ImportError,fileTooLarge}):undefined;
   const js=clientBundle.outputFiles[0].text;
   const digest=createHash('sha256').update(js).digest('base64');
-  const csp=`default-src 'none'; script-src 'sha256-${digest}'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src 'self'; base-uri 'none'`;
+  const csp=`default-src 'none'; script-src 'sha256-${digest}'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src blob:; frame-src 'self'; base-uri 'none'`;
   const styles=baseCss+contentCss+libraryCss+'body {background:#fffdf8}';
   if (values.screenshot) {
     const {chromium}=await import('playwright-core');
@@ -139,7 +139,8 @@ try {
         row.archive=name+'-archive.html';
         row.archiveMissingAssets=result.archive.missingAssets;
         row.archiveBytes=Buffer.byteLength(result.archive.html);
-        const archivePayload=JSON.stringify({archive:result.archive}).replaceAll('<','\\u003c');
+        const videoFiles=Object.fromEntries((result.videoFiles ?? []).map(({video,body})=>[video.digest,body.toString('base64')]));
+        const archivePayload=JSON.stringify({archive:result.archive,videoFiles}).replaceAll('<','\\u003c');
         await write(row.archive,htmlPage(result.title+' · saved layout',csp,
           'html,body,iframe {box-sizing:border-box;width:100%;height:100%;margin:0;border:0} iframe {display:block}',
           '<iframe title="Saved article layout" sandbox="allow-same-origin" referrerpolicy="no-referrer"></iframe>'+
@@ -186,9 +187,11 @@ try {
             detail:row.rendered.brokenFragments+' fragment links have no target.'});
           row.screenshots=[name+'.png'];
           await page.screenshot({path:join(out,row.screenshots[0])});
+          const foundFocus=new Set();
           for (const [focusIndex,selector] of values.focus.entries()) {
             const target=reader.locator(selector).first();
-            if (!await target.count()) throw Error('Screenshot target not found: '+selector);
+            if (!await target.count()) continue;
+            foundFocus.add(selector);
             await target.evaluate(node=>node.scrollIntoView({block:'start'}));
             const file=name+'-section-'+(focusIndex+1)+'.png';
             await page.screenshot({path:join(out,file)});
@@ -207,18 +210,28 @@ try {
             });
             Object.assign(row.archiveRendered,await body.evaluate(inspectImages,'img[src^="data:"]'));
             checkDecoded('archive',row.archiveRendered);
+            row.archiveRendered.videos=await inspectVideos(body);
+            const renderedDigests=new Set(row.archiveRendered.videos.map(video=>video.digest));
+            for (const {digest} of result.archive.videos ?? []) if (!renderedDigests.has(digest)) {
+              row.renderIssues.push({layout:'archive',code:'video-playback',context:digest,detail:'The saved MP4 has no player in the rendered page.'});
+            }
+            for (const video of row.archiveRendered.videos) if (video.error) {
+              row.renderIssues.push({layout:'archive',code:'video-playback',context:video.label,detail:video.error});
+            }
             const file=name+'-archive.png';
             await page.screenshot({path:join(out,file)});
             row.screenshots.push(file);
             for (const [focusIndex,selector] of values.focus.entries()) {
               const target=frame.locator(selector).first();
               if (!await target.count()) continue;
+              foundFocus.add(selector);
               await target.evaluate(node=>node.scrollIntoView({block:'start'}));
               const section=name+'-archive-section-'+(focusIndex+1)+'.png';
               await page.screenshot({path:join(out,section)});
               row.screenshots.push(section);
             }
           }
+          for (const selector of values.focus) if (!foundFocus.has(selector)) throw Error('Screenshot target not found: '+selector);
         } finally {
           await page.close();
         }
