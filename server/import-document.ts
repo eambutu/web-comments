@@ -1,9 +1,11 @@
 import { escapeArticleText, type ArticleMode } from '../shared/article-mode';
 import { bundleArticle } from './article-archive';
 import { cleanArticle } from './article-reader';
-import { download, ImportError, importUrl, loadPublicAssets, type LoadAsset } from './public-document';
+import { describeFailure, download, ImportError, importUrl, loadPublicAssets, type LoadAsset } from './public-document';
+import type { ImportAudit } from './import-audit';
 
-export { ImportError, importUrl, isPublicAddress } from './public-document';
+export { assetSizeLimit, budgetAssets, fileTooLarge, ImportError, importUrl, isPublicAddress } from './public-document';
+export { ImportAudit } from './import-audit';
 export { cleanArticle } from './article-reader';
 
 const maxBytes=24*1024*1024;
@@ -11,14 +13,21 @@ const maxHtml=3*1024*1024;
 
 // These transforms take the same source and public asset loader. Neither consumes
 // the other's output. In comparison mode a failure leaves the other result usable.
-export async function articleSnapshots(source:string,url:URL,load:LoadAsset,mode:ArticleMode) {
+export async function articleSnapshots(source:string,url:URL,load:LoadAsset,mode:ArticleMode,audit?:ImportAudit) {
   let reader:Awaited<ReturnType<typeof cleanArticle>>|undefined;
   let readerError:unknown;
   if (mode!=='archive') {
-    try { reader=await cleanArticle(source,url,async asset=>(await load(asset,'image'))?.body ?? null); }
-    catch (error) { if (mode==='reader') throw error;readerError=error; }
+    try { reader=await cleanArticle(source,url,async asset=>(await load(asset,'image'))?.body ?? null,audit); }
+    catch (error) {
+      if (audit) audit.errors.reader=describeFailure(error);
+      if (mode==='reader') throw error;
+      readerError=error;
+    }
   }
-  const archive=mode==='reader'?null:await bundleArticle(source,url,load,!reader).catch(()=>null);
+  const archive=mode==='reader'?null:await bundleArticle(source,url,load,!reader,audit).catch(error=>{
+    if (audit) audit.errors.archive=describeFailure(error);
+    return null;
+  });
   if (reader) return {...reader,archive:archive?.bundle ?? null};
   if (!archive?.textFallback) throw readerError ?? new ImportError('This page could not be saved in its original layout.');
   return {kind:'html' as const,url:url.href,title:archive.title,html:archive.textFallback,
@@ -26,11 +35,14 @@ export async function articleSnapshots(source:string,url:URL,load:LoadAsset,mode
 }
 
 const htmlContentTypes=['text/html','application/xhtml+xml','text/plain'];
-export async function importDocument(input:string,mode:ArticleMode='reader') {
-  const url=importUrl(input);
-  const signal=AbortSignal.timeout(25000);
+export async function importDocument(input:string,mode:ArticleMode='reader',audit?:ImportAudit,replay?:typeof download) {
+  // Offline evaluations inject recorded HTTP responses. Service callers always use pinned public downloads.
+  const signal=replay?new AbortController().signal:AbortSignal.timeout(25000);
+  const read=replay ?? download;
+  let sourceReady=false;
   try {
-    const {url:source,body,contentType,charset}=await download(url,signal,
+    const url=importUrl(input);
+    const {url:source,body,contentType,charset}=await read(url,signal,
       'text/html, application/pdf;q=0.9, text/plain;q=0.5, */*;q=0.1',
       type=>htmlContentTypes.includes(type)?maxHtml:maxBytes);
     if (body.subarray(0,1024).includes('%PDF-')) return {kind:'pdf' as const,url:source.href,body};
@@ -38,13 +50,15 @@ export async function importDocument(input:string,mode:ArticleMode='reader') {
     if (htmlContentTypes.includes(contentType) || (body[0]===60 && body.length<=maxHtml)) {
       let decoder=new TextDecoder();
       try { if (charset) decoder=new TextDecoder(charset); } catch {}
-      const assetSignal=AbortSignal.any([signal,AbortSignal.timeout(mode==='reader'?8500:16000)]);
+      const assetSignal=replay?signal:AbortSignal.any([signal,AbortSignal.timeout(mode==='reader'?8500:16000)]);
       const raw=decoder.decode(body);
       const markup=contentType==='text/plain'?'<article><pre>'+escapeArticleText(raw)+'</pre></article>':raw;
-      return await articleSnapshots(markup,source,loadPublicAssets(assetSignal),mode);
+      sourceReady=true;
+      return await articleSnapshots(markup,source,loadPublicAssets(assetSignal,audit,read),mode,audit);
     }
     throw new ImportError('Use a public HTML page or a direct PDF link.');
   } catch (error) {
+    if (audit && !sourceReady) audit.errors.source=describeFailure(error,signal);
     if (error instanceof ImportError) throw error;
     if (signal.aborted) throw new ImportError('The source took too long to respond. Try again or use a direct link.',504);
     throw new ImportError('Could not reach the source. Check the link or try another public document.',502);

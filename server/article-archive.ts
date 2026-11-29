@@ -4,7 +4,8 @@ import valueParser from 'postcss-value-parser';
 import { maxArchiveBytes, type ArticleArchive } from '../shared/article-archive';
 import { plainArticleHtml } from '../shared/article-mode';
 import { inlineSvg, rasterMime } from './article-image';
-import type { AssetKind, LoadAsset, ArticleAsset } from './public-document';
+import { describeFailure, type AssetKind, type LoadAsset, type ArticleAsset } from './public-document';
+import { assetContext, assetSource, auditSvgReferences, mediaSource, type ImportAudit } from './import-audit';
 
 function webUrl(value:string|null,base:URL) {
   if (!value?.trim()) return null;
@@ -26,12 +27,16 @@ function fontMime(bytes:Buffer) {
 
 // Preserve the publisher's DOM and CSS. The archive frame enforces its own CSP and
 // sanitizes this representation again, including when it comes from private Storage.
-export async function bundleArticle(source:string,address:URL,load:LoadAsset,wantTextFallback:boolean) {
+export async function bundleArticle(source:string,address:URL,load:LoadAsset,wantTextFallback:boolean,audit?:ImportAudit) {
+  function failed(code:string,detail:string) {
+    if (audit) audit.errors.archive={code,detail};
+    return null;
+  }
   let {document}=parseHTML(source);
   if (document.documentElement?.localName!=='html') {
     document=parseHTML('<html><head></head><body>'+source+'</body></html>').document;
   }
-  if (document.querySelectorAll('*').length>20000) return null;
+  if (document.querySelectorAll('*').length>20000) return failed('element-limit','The source exceeded 20000 elements.');
   const title=(document.querySelector('h1')?.textContent?.trim() || document.title?.trim() || address.hostname).slice(0,350);
   const omittedMedia=!!document.querySelector('video,audio,canvas,iframe,frame,object,embed');
   const base=webUrl(document.querySelector('base[href]')?.getAttribute('href') ?? null,address) ?? address;
@@ -44,21 +49,36 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     const key=kind+' '+url.href;
     let pending=resources.get(key);
     if (!pending && resources.size<80) {
-      pending=load(url,kind).catch(()=>null);
+      pending=load(url,kind).catch(error=>{
+        audit?.downloadFailed(kind,url,describeFailure(error));
+        return null;
+      });
       resources.set(key,pending);
+    } else if (!pending) {
+      audit?.downloadFailed(kind,url,{code:'resource-limit',detail:'Saved layout reached 80 distinct asset requests.'});
     }
     const result=await pending;
     if (!result) missing.add(url.href);
     return result;
   }
-  async function dataUrl(raw:string,baseUrl:URL,kind:'font'|'image') {
+  async function dataUrl(raw:string,baseUrl:URL,kind:'font'|'image',context:string,htmlImage=false) {
     // Existing inline data is already offline. Keep only static resource types here.
     if ((kind==='image' && /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[\da-z+/=\s]+$/i.test(raw)) ||
-        (kind==='font' && /^data:font\/(?:woff2?|[ot]tf);base64,[\da-z+/=\s]+$/i.test(raw))) return raw;
+        (kind==='font' && /^data:font\/(?:woff2?|[ot]tf);base64,[\da-z+/=\s]+$/i.test(raw))) {
+      audit?.record('archive',kind,assetSource(raw,baseUrl),context,'saved',htmlImage?'embedded-image':'embedded','Already embedded in the source.');
+      return raw;
+    }
     const url=webUrl(raw,baseUrl);
-    if (!url) return null;
+    if (!url) {
+      audit?.record('archive',kind,assetSource(raw,baseUrl),context,'missing','unsupported-url','No supported public URL or static data URI.');
+      return null;
+    }
     const asset=await resource(url,kind);
-    if (!asset) return null;
+    if (!asset) {
+      const requested=new URL(url);requested.hash='';
+      audit?.record('archive',kind,requested.href,context,'missing','unavailable','The asset loader returned no file.');
+      return null;
+    }
     let bytes=asset.body;
     let mime=kind==='image'?rasterMime(bytes):bytes.length>=4?fontMime(bytes):null;
     if (!mime && kind==='image' && asset.contentType==='image/svg+xml' && bytes.length<=480000) {
@@ -69,9 +89,12 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     const size=4*Math.ceil(bytes.length/3);
     if (!mime || encodedBytes+size>maxArchiveBytes-source.length) {
       missing.add(url.href);
+      audit?.record('archive',kind,url.href,context,'missing',mime?'archive-bytes':'unsupported-bytes',
+        mime?'Embedding this asset would exceed the 12 MiB archive budget.':'The bytes did not match a supported static '+kind+' (SVG limit 480000 bytes).');
       return null;
     }
     encodedBytes+=size;
+    audit?.record('archive',kind,url.href,context,'saved',htmlImage?'embedded-image':'embedded','Embedded as '+mime+'.');
     return 'data:'+mime+';base64,'+bytes.toString('base64');
   }
 
@@ -92,22 +115,30 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
       if (raw.startsWith('#')) continue;
       if (isFont) {
         // A font face needs one usable source. Reserve space for other families and figures.
-        const data=await dataUrl(raw,baseUrl,'font');
+        const data=await dataUrl(raw,baseUrl,'font',audit?baseUrl.href+' · @font-face':'');
         if (data) { declaration.value='url("'+data+'")';return; }
         continue;
       }
       // An empty CSS URL represents a missing image/font without contacting an origin.
-      const data=await dataUrl(raw,baseUrl,'image');
+      const data=await dataUrl(raw,baseUrl,'image',audit?baseUrl.href+' · '+declaration.prop:'');
       node.nodes=[{type:'string',quote:'"',value:data ?? '',sourceIndex:0,sourceEndIndex:0}];
     }
     if (isFont) declaration.remove();
     else declaration.value=value.toString();
   }
 
-  async function sheet(css:string,baseUrl:URL,ancestors:Set<string>):Promise<string> {
-    if (css.length>512000) { missing.add(baseUrl.href);return ''; }
+  async function sheet(css:string,baseUrl:URL,ancestors:Set<string>,sourceName:string,context:string):Promise<string> {
+    if (css.length>512000) {
+      missing.add(baseUrl.href);
+      audit?.record('archive','style',sourceName,context,'missing','stylesheet-size-limit','The stylesheet exceeded 512000 characters.');
+      return '';
+    }
     let root;
-    try { root=postcss.parse(css); } catch { missing.add(baseUrl.href);return ''; }
+    try { root=postcss.parse(css); } catch {
+      missing.add(baseUrl.href);
+      audit?.record('archive','style',sourceName,context,'missing','invalid-css','The stylesheet could not be parsed.');
+      return '';
+    }
     const declarations:Declaration[]=[];
     const imports:AtRule[]=[];
     root.walkDecls(decl=>{ declarations.push(decl); });
@@ -122,7 +153,7 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
       if (url && !ancestors.has(url.href) && ancestors.size<4) {
         const asset=await resource(url,'style');
         if (asset) {
-          const nested=await sheet(asset.body.toString('utf8'),asset.url,new Set([...ancestors,url.href]));
+          const nested=await sheet(asset.body.toString('utf8'),asset.url,new Set([...ancestors,url.href]),url.href,baseUrl.href+' · @import');
           const media=valueParser.stringify(parsed.slice(1)).trim();
           if (nested) {
             if (media) {
@@ -132,16 +163,33 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
             } else rule.replaceWith(...postcss.parse(nested).nodes);
             continue;
           }
-        }
+        } else audit?.record('archive','style',url.href,baseUrl.href+' · @import','missing','unavailable','No stylesheet was downloaded.');
+      } else if (audit) {
+        const circular=url && ancestors.has(url.href);
+        audit.record('archive','style',assetSource(raw,baseUrl),baseUrl.href+' · @import',circular?'omitted':'missing',
+          !url?'unsupported-url':circular?'css-import-cycle':'css-import-depth',
+          !url?'No supported stylesheet URL.':circular?'This stylesheet already appears in the import chain.':'The import chain reached four levels.');
       }
       rule.remove();
     }
     // Style is serialized as HTML raw text. Escaping the less-than character in
     // CSS prevents a string or comment from closing the style element.
+    audit?.record('archive','style',sourceName,context,'saved','embedded','Inlined the stylesheet.');
     return root.toString().replaceAll('<','\\3c ');
   }
 
-  document.querySelectorAll('script,noscript,iframe,frame,frameset,object,embed,portal,base,meta,template,foreignObject,animate,animateMotion,animateTransform,set,form,input,select,textarea,button').forEach(node=>node.remove());
+  const stripped='script,noscript,iframe,frame,frameset,object,embed,portal,base,meta,template,foreignObject,animate,animateMotion,animateTransform,set,form,input,select,textarea,button';
+  if (audit) {
+    for (const media of document.querySelectorAll('video,audio,canvas,iframe,frame,object,embed')) {
+      audit.record('archive','media',mediaSource(media,base),assetContext(media),'omitted','interactive-media',
+        'The saved frame removes '+media.localName+(media.hasAttribute('poster')?' and tries its poster as a separate image.':'.'));
+    }
+    for (const image of document.querySelectorAll('img,svg')) {
+      if (image.closest(stripped)) audit.record('archive','image',image.localName==='svg'?'inline SVG':assetSource(image.getAttribute('src'),base),
+        assetContext(image),'omitted','removed-element','Inside an element removed from the saved frame.');
+    }
+  }
+  document.querySelectorAll(stripped).forEach(node=>node.remove());
   for (const media of document.querySelectorAll('video,audio,canvas')) {
     const poster=media.getAttribute('poster');
     if (poster) {
@@ -161,7 +209,7 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     const body=document.body.cloneNode(true) as HTMLElement;
     body.querySelectorAll('style,svg,template,[hidden]').forEach(node=>node.remove());
     const text=body.innerText.trim();
-    if (!text && !body.querySelector('img')) return null;
+    if (!text && !body.querySelector('img')) return failed('empty-layout','No static article text or image remained.');
     textFallback=plainArticleHtml(text);
   }
   const images=new Map<Element,string>();
@@ -172,6 +220,10 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
       const raw=element.getAttribute('data-src') || element.getAttribute('data-original') ||
         element.getAttribute('src') || srcset?.split(',')[0]?.trim().split(/\s+/)[0];
       if (raw) images.set(element,raw);
+      else audit?.record('archive','image','(no URL)',assetContext(element),'missing','no-image-source','The image had no supported source attribute.');
+    } else if (audit && element.localName==='svg') {
+      audit.record('archive','image','inline SVG',assetContext(element),'saved','inline-svg','Kept vector markup for frame sanitization.');
+      auditSvgReferences(audit,'archive',element,base);
     }
   }
   for (const element of document.querySelectorAll('*')) {
@@ -205,7 +257,7 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     }));
     // Apply the byte budget in DOM order even when downloads finish out of order.
     for (const [image,raw] of batch) {
-      const data=await dataUrl(raw,base,'image');
+      const data=await dataUrl(raw,base,'image',audit?assetContext(image):'',true);
       image.removeAttribute('loading');
       if (data) image.setAttribute('src',data);
       else image.removeAttribute('src');
@@ -214,20 +266,27 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
   document.querySelectorAll('source,track').forEach(node=>node.remove());
   // Replace each sheet in place to keep CSS cascade order. Resolve inline author fonts first.
   for (const node of [...document.querySelectorAll('style'),...document.querySelectorAll('link')]) {
-    let css='',cssBase=base;
+    let css='',cssBase=base,sourceName='inline stylesheet';
     if (node.localName==='link') {
       const url=webUrl(node.getAttribute('href'),base);
       const rel=node.getAttribute('rel')?.toLowerCase().split(/\s+/) ?? [];
-      if (!url || !rel.includes('stylesheet') || rel.includes('alternate') ||
+      if (!rel.includes('stylesheet') || rel.includes('alternate') ||
           node.hasAttribute('disabled')) { node.remove();continue; }
+      if (!url) {
+        audit?.record('archive','style',assetSource(node.getAttribute('href'),base),'link[rel=stylesheet]','missing','unsupported-url','No supported stylesheet URL.');
+        node.remove();continue;
+      }
       const asset=await resource(url,'style');
-      if (!asset) { node.remove();continue; }
-      css=asset.body.toString('utf8');cssBase=asset.url;
+      if (!asset) {
+        audit?.record('archive','style',url.href,'link[rel=stylesheet]','missing','unavailable','No stylesheet was downloaded.');
+        node.remove();continue;
+      }
+      css=asset.body.toString('utf8');cssBase=asset.url;sourceName=url.href;
     } else css=node.textContent ?? '';
     const style=document.createElement('style');
     const media=node.getAttribute('media');
     if (media) style.setAttribute('media',media);
-    style.textContent=await sheet(css,cssBase,new Set([cssBase.href]));
+    style.textContent=await sheet(css,cssBase,new Set([cssBase.href]),sourceName,node.localName);
     node.replaceWith(style);
   }
   for (const node of document.querySelectorAll('[style]')) {
@@ -238,10 +297,13 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
       if (rule?.type!=='rule') { node.removeAttribute('style');continue; }
       for (const decl of rule.nodes) if (decl.type==='decl') await cssValue(decl,base);
       node.setAttribute('style',rule.nodes.filter(decl=>decl.type==='decl').map(decl=>decl.toString()).join(';'));
-    } catch { node.removeAttribute('style'); }
+    } catch {
+      audit?.record('archive','style','inline style attribute',assetContext(node),'missing','invalid-css','The style attribute containing a URL could not be parsed.');
+      node.removeAttribute('style');
+    }
   }
   const html='<!doctype html>'+document.documentElement.outerHTML;
-  if (Buffer.byteLength(html)>maxArchiveBytes) return null;
+  if (Buffer.byteLength(html)>maxArchiveBytes) return failed('archive-bytes','The final saved layout exceeded 12 MiB.');
   const note=[omittedMedia?'Embedded media can be opened on the original page.':'',
     missing.size?'Some source assets could not be saved.':''].filter(Boolean).join(' ');
   const bundle:ArticleArchive={version:1,html,missingAssets:missing.size};

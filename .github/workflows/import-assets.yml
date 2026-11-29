@@ -1,0 +1,44 @@
+name: Article import assets
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Public article URL (leave blank for the saved test cases)
+        required: false
+        type: string
+  push:
+    paths:
+      - tests/import-asset-sites.json
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --include=dev
+      - run: npx --no-install playwright-core install --with-deps chromium
+      - name: Capture Reader and Saved layout
+        env:
+          ARTICLE_URL: ${{ inputs.url }}
+        run: |
+          args=(--screenshot)
+          if [[ -n "$ARTICLE_URL" ]]; then args+=(-- "$ARTICLE_URL"); fi
+          npm run test:assets -- "${args[@]}"
+      - name: Keep previews, screenshots and asset reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: article-import-assets
+          path: dist/import-previews/
+          if-no-files-found: warn
+          retention-days: 7

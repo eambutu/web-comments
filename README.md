@@ -73,3 +73,26 @@ Open `dist/import-previews/index.html` for the pages, screenshots, and measureme
 Run `npm run test:archive` for the browser integration test. Set `CHROMIUM_PATH` to your Chromium executable when using a system installation. It starts the built library in all three deployment modes with local account and Storage fixtures, posts a passage comment, and checks the saved view and highlight after reopening.
 
 For importer changes, keep a set of representative captures. Compare the report and screenshots for each change, and add a regression assertion when a specific structure is lost. The screenshot run checks that the browser decoded every embedded image and that each saved fragment points to a target.
+
+### Find missing article assets
+
+Run both Library importers against the reward-hacking article and *An Alien Mind*, or supply one or more other URLs.
+
+```sh
+npm run test:assets
+npm run test:assets -- --screenshot --browser /path/to/chromium https://example.org/article
+```
+
+Open **Asset report** beside each source in `dist/import-previews/index.html`. Each row identifies the image, stylesheet, font, or media item by URL and figure, alt text, or CSS location. Expand **missing** for download errors, rejected formats, and size or time limits. **Omitted** includes video players, canvas, and publisher styling that Reader replaces. The tool inventories assets visible in the downloaded HTML and processed CSS. A publisher script can create additional content when the original page runs.
+
+The same results appear in `report.json` for comparisons. A failed page fetch is reported once before either layout runs. The two default cases check for recognizable headings in each layout, and the reward-hacking case also requires Figure 2. A missing expectation, failed layout, or browser error makes the command exit nonzero. Add `--fail-on-missing` to fail on an individual missing asset as well. Screenshots also report images Chromium decoded but CSS hid at the preview width. Change the [default cases](tests/import-asset-sites.json) or use `--sites your-cases.json` to supply your own URLs, headings, and expected image URLs.
+
+To reproduce a browser visit, open Chrome DevTools **Network**, reload the page, scroll through its images, and export a HAR with response content. Replay it locally with the original URL. Query strings, redirects, response types, and HTTP status codes are preserved. The report distinguishes an HTTP error from a response body omitted by the recorder.
+
+```sh
+npm run test:assets -- --har visit.har https://openai.com/index/an-alien-mind/
+```
+
+You can also pass `--source captured.html --assets directory` with one original URL. The report marks missing local files as **not in capture**. Replays use the importer's file, count, and byte limits without imposing a live network deadline. The automated tests exercise failures with local fixtures. Live checks require network access to the publisher and its asset hosts.
+
+The **Article import assets** GitHub Actions workflow runs the live cases when their list changes. Once the workflow is on the default branch, **Run workflow** accepts a single URL or the default cases. Download the `article-import-assets` artifact and open `index.html` for the reports, pages, and screenshots from that run.
