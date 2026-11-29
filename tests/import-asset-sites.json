@@ -8,5 +8,15 @@
   {
     "url": "https://openai.com/index/an-alien-mind/",
     "headings": ["An Alien Mind", "Teaching machines to love"]
+  },
+  {
+    "url": "https://www.goodfire.com/research/neurons-as-an-interpretable-basis",
+    "headings": ["Neurons as an Interpretable Basis", "Neuron Sparsity and Effective Range"],
+    "imageAltPrefixes": ["A single bias-free SwiGLU neuron."]
+  },
+  {
+    "url": "https://transformer-circuits.pub/2025/attribution-graphs/methods.html",
+    "headings": ["Circuit Tracing: Revealing Computational Graphs in Language Models", "Building an Interpretable Replacement Model"],
+    "links": ["biology.html"]
   }
 ]

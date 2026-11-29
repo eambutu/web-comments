@@ -5,7 +5,7 @@ import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseHTML } from 'linkedom';
-import { auditBody, checkSite, escape, inspectImages, inspectVideos, summarizeAudit } from './import-audit-report.mjs';
+import { auditBody, caseUrl, checkSite, escape, inspectImages, inspectVideos, summarizeAudit } from './import-audit-report.mjs';
 import { harDownloader } from './import-har.mjs';
 
 const { values, positionals }=parseArgs({
@@ -26,6 +26,7 @@ const { values, positionals }=parseArgs({
   },
 });
 const sites=values.audit?JSON.parse(await readFile(values.sites || new URL('../tests/import-asset-sites.json',import.meta.url),'utf8')):[];
+const testCases=new Map(sites.map(site=>[caseUrl(site.url),site]));
 const urls=positionals.length?positionals:sites.map(site=>site.url);
 if (!urls.length || values.source && (urls.length!==1 || values.har) ||
     (values.images || values.assets) && !values.source || values.focus.length && !values.screenshot || (values['fail-on-missing'] || values.sites) && !values.audit) {
@@ -120,7 +121,7 @@ try {
       row.bytes=Buffer.byteLength(result.html);
       row.sha256=createHash('sha256').update(result.html).digest('hex');
       const {document}=parseHTML(result.html);
-      const site=sites.find(site=>site.url===url.href);
+      const site=testCases.get(caseUrl(url.href));
       if (site && audit) {
         row.checks=audit.errors.reader?[]:checkSite(site,'reader',document,audit.assets);
         if (result.archive) row.checks.push(...checkSite(site,'archive',parseHTML(result.archive.html).document,audit.assets));

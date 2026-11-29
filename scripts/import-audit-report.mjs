@@ -10,6 +10,15 @@ export function summarizeAudit(audit,mode) {
   return {mode,errors:audit.errors,counts,assets:audit.assets};
 }
 
+// Match pasted tracking links to their test case without changing the import URL.
+export function caseUrl(input) {
+  if (!URL.canParse(input)) return input;
+  const url=new URL(input);
+  url.hash='';
+  for (const name of [...url.searchParams.keys()]) if (name.startsWith('utm_')) url.searchParams.delete(name);
+  return url.href;
+}
+
 export function checkSite(site,layout,doc,assets) {
   const normalize=value=>value.trim().replace(/\s+/g,' ').toLowerCase();
   const headings=new Set(Array.from(doc.querySelectorAll('h1,h2,h3,h4,h5,h6'),el=>normalize(el.textContent)));
@@ -20,6 +29,14 @@ export function checkSite(site,layout,doc,assets) {
     ...(site.images ?? []).map(image=>{
       const expected=new URL(image,site.url).href;
       return {layout,kind:'image',expected,passed:images.has(expected)};
+    }),
+    ...(site.imageAltPrefixes ?? []).map(expected=>({
+      layout,kind:'image alt',expected,passed:[...doc.querySelectorAll('img[src^="data:image/"][alt]')].some(image=>
+        normalize(image.getAttribute('alt')).startsWith(normalize(expected))),
+    })),
+    ...(site.links ?? []).map(link=>{
+      const expected=new URL(link,site.url).href;
+      return {layout,kind:'link',expected,passed:[...doc.querySelectorAll('a[href]')].some(a=>a.getAttribute('href')===expected)};
     }),
     ...(layout==='archive'?site.videos ?? []:[]).map(video=>{
       const expected=new URL(video,site.url).href;

@@ -76,16 +76,18 @@ For importer changes, keep a set of representative captures. Compare the report 
 
 ### Find missing article assets
 
-Run both Library importers against the reward-hacking article and *An Alien Mind*, or supply one or more other URLs.
+The default suite runs each URL through Reader and Saved layout and writes a report for every source, including any publisher that blocks the importer. It covers Jiaxin Wen’s reward-hacking article, OpenAI’s *An Alien Mind*, Goodfire’s *Neurons as an Interpretable Basis*, and the Transformer Circuits methods paper. To run just the two research papers with screenshots, use the second command.
 
 ```sh
 npm run test:assets
-npm run test:assets -- --screenshot --browser /path/to/chromium https://example.org/article
+npm run test:assets -- --screenshot \
+  'https://www.goodfire.com/research/neurons-as-an-interpretable-basis?utm_source=chatgpt.com' \
+  'https://transformer-circuits.pub/2025/attribution-graphs/methods.html'
 ```
 
 Open **Asset report** beside each source in `dist/import-previews/index.html`. Each row identifies the image, stylesheet, font, or media item by URL and figure, alt text, or CSS location. Expand **missing** for download errors, rejected formats, and size or time limits. **Omitted** includes video players in Reader and script-driven canvas in both layouts. The tool inventories assets visible in the downloaded HTML and processed CSS. A publisher script can create additional content when the original page runs.
 
-The same results appear in `report.json` for comparisons. A failed page fetch is reported once before either layout runs. The two default cases check for recognizable headings, and the reward-hacking case also requires Figure 2 and four archived MP4s. With `--screenshot`, Chromium blocks publisher requests, plays each saved video, seeks to its midpoint, and reports its duration and any playback errors. Use `--focus '#vid-explainer'` with Jiaxin Wen’s article for a screenshot of the player. Screenshots also report images hidden by CSS. A missing expectation, failed layout, or browser error makes the command exit nonzero. Add `--fail-on-missing` to fail on an individual missing asset. Change the [default cases](tests/import-asset-sites.json) or use `--sites your-cases.json` to supply URLs, headings, images, and videos.
+The same results appear in `report.json` for comparisons. A failed page fetch is reported once before either layout runs. Each case checks article headings. Jiaxin Wen’s case also requires Figure 2 and four archived MP4s. Goodfire’s checks the saved SwiGLU neuron diagram by its alt text, and Transformer Circuits checks the link to its companion paper. Pasted URLs with UTM tags use the same expectations as the canonical URL. With `--screenshot`, Chromium blocks publisher requests during playback, plays each saved video, seeks to its midpoint, and reports its duration and any playback errors. Use `--focus '#vid-explainer'` with Jiaxin Wen’s article for a screenshot of the player. Screenshots also report images hidden by CSS. A missing expectation, failed layout, or browser error makes the command exit nonzero. Add `--fail-on-missing` to fail on an individual missing asset. Change the [default cases](tests/import-asset-sites.json) or use `--sites your-cases.json` to supply your own expectations.
 
 To reproduce a browser visit, open Chrome DevTools **Network**, reload the page, scroll through its images, and export a HAR with response content. Replay it locally with the original URL. Query strings, redirects, response types, and HTTP status codes are preserved. The report distinguishes an HTTP error from a response body omitted by the recorder.
 

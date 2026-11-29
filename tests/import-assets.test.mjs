@@ -222,3 +222,41 @@ test('HAR replay distinguishes redirects, CDN query variants, HTTP errors and ab
     assert.equal(render.screenshots.length,2);
   }
 });
+
+test('both research cases check saved article content independently when a preceding publisher is blocked',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'web-comments-research-cases-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  const goodfire=sites.find(site=>new URL(site.url).hostname==='www.goodfire.com');
+  const circuits=sites.find(site=>new URL(site.url).hostname==='transformer-circuits.pub');
+  const pasted=goodfire.url+'?utm_source=chatgpt.com';
+  const blocked=sites[1].url;
+  const image=new URL('/_astro/swiglu-neuron.fixture.webp',goodfire.url).href;
+  const body=(headings,figure)=>'<article><h1>'+headings[0]+'</h1><p>This research article has a representative section and figure.</p>'+
+    '<h2>'+headings[1]+'</h2><p>Additional text about the experiment.</p>'+figure+'</article>';
+  const get=(url,status,mimeType,text,encoding)=>({request:{method:'GET',url},response:{status,headers:[],content:{mimeType,text,encoding}}});
+  const entries=[get(blocked,403,'text/html','Access denied'),
+    get(pasted,200,'text/html',body(goodfire.headings,'<figure><img alt="A single bias-free SwiGLU neuron. Diagram of the projections." src="'+image+'"></figure>')),
+    get(image,200,'image/png',png.toString('base64'),'base64'),
+    get(circuits.url,200,'text/html',body(circuits.headings,'<p>Read the <a href="biology.html">companion paper</a>.</p>'))];
+  const har=join(directory,'research.har');
+  const run=async()=>{
+    await writeFile(har,JSON.stringify({log:{entries}}));
+    const result=spawnSync(process.execPath,['scripts/import-preview.mjs','--audit','--har',har,'--out',directory,blocked,pasted,circuits.url],{encoding:'utf8'});
+    assert.equal(result.status,1,'the blocked URL must still fail');
+    return JSON.parse(await readFile(join(directory,'report.json'),'utf8'));
+  };
+  const [failure,...rows]=await run();
+  assert.equal(failure.audit.errors.source.code,'http-status');
+  for (const row of rows) {
+    assert.ok(row.page && row.archive && row.auditPage);
+    assert.equal(row.checks.length,6);
+    assert.ok(row.checks.every(check=>check.passed),JSON.stringify(row.checks));
+  }
+  assert.equal(rows[0].source,pasted);
+  entries[1].response.content.text=entries[1].response.content.text.replace('A single bias-free SwiGLU neuron.','Navigation logo.');
+  entries[3].response.content.text=entries[3].response.content.text.replace('biology.html','wrong.html');
+  const [,lostFigure,lostLink]=await run();
+  for (const [row,kind] of [[lostFigure,'image alt'],[lostLink,'link']]) {
+    assert.deepEqual(row.checks.filter(check=>!check.passed).map(({layout,kind})=>[layout,kind]),[['reader',kind],['archive',kind]]);
+  }
+});
