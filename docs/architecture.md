@@ -22,7 +22,7 @@ flowchart LR
     ChatGPT -->|OAuth bearer token| Server
 ```
 
-The playground’s sample mode uses an in-memory store. Its account mode and the other two interfaces persist data to Supabase.
+The playground defaults to a passage-anchored card for the sample article. The in-page and side-panel layouts use the same comment store and document source. PDFs use the PDF viewer and panel. The playground’s sample mode uses an in-memory store. Its account mode and the other two interfaces persist data to Supabase.
 
 ## Code map
 
