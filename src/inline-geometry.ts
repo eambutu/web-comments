@@ -49,8 +49,11 @@ export function cardPosition(range:Range|null,height:number) {
     } else {
       left=anchor.left;
       const bottom=visibleLine(range!,true)?.bottom??anchor.bottom;
-      top=bottom+gap+height<=window.innerHeight-gap || bottom+gap<=window.innerHeight-anchor.top
-        ? bottom+gap : anchor.top-height-gap;
+      const above=anchor.top-2*gap,below=window.innerHeight-bottom-2*gap;
+      const useBelow=below>=height || (above<height && below>=above);
+      // Long threads scroll inside their card so the selected lines remain visible.
+      height=Math.min(height,Math.max(96,useBelow?below:above));
+      top=useBelow?bottom+gap:anchor.top-height-gap;
     }
   }
   return {left:clamp(left,gap,viewport-width-gap),top:clamp(top,gap,window.innerHeight-height-gap),width,height};

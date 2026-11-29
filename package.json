@@ -9,6 +9,7 @@
     "test": "npm run build && node --test tests/*.test.mjs",
     "import:preview": "node scripts/import-preview.mjs",
     "test:archive": "npm run build && node tests/archive-browser.mjs",
+    "test:playground": "npm run build && node tests/playground-browser.mjs",
     "eval:inline": "npm run build && node scripts/inline-eval.mjs"
   },
   "dependencies": {

@@ -6,6 +6,7 @@ on:
       - 'src/**'
       - 'scripts/inline-eval.mjs'
       - 'tests/inline-*'
+      - 'tests/playground-browser.mjs'
       - 'build.mjs'
       - 'package*.json'
       - '.github/workflows/inline-comments.yml'
@@ -27,6 +28,7 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npx --no-install playwright-core install --with-deps chromium
+      - run: node tests/playground-browser.mjs
       - run: node scripts/inline-eval.mjs
       - uses: actions/upload-artifact@v4
         with:

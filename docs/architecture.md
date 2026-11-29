@@ -24,7 +24,7 @@ flowchart LR
     ChatGPT -->|OAuth bearer token| Server
 ```
 
-The playground’s sample mode uses an in-memory store. Its account mode and the other two interfaces persist data to Supabase.
+The playground defaults to a passage-anchored card for the sample article. The in-page and side-panel layouts use the same comment store and document source. PDFs use the PDF viewer and panel. The playground’s sample mode uses an in-memory store. Its account mode and the other two interfaces persist data to Supabase.
 
 ## Code map
 
@@ -65,7 +65,7 @@ An HTML anchor stores the selected text, offsets, and surrounding text. On reope
 
 ### In-page Chrome comments
 
-`src/inline-action.ts` remembers the toolbar choice and keeps activation scoped to the selected tab and origin. `src/inline-page.ts` owns the selection button, CSS Custom Highlights, markers and positioning. The controls live in a closed shadow root outside the document body. The publisher’s text nodes stay in place as comments open and close.
+`src/inline-action.ts` remembers the toolbar choice and keeps activation scoped to the selected tab and origin. `src/inline-page.ts` connects the Chrome frame to `src/inline-overlay.ts`, which owns selection, highlights and marker positioning for both Chrome and the web playground. The controls live in a closed shadow root outside the document body. The publisher’s text nodes stay in place as comments open and close.
 
 `src/inline.tsx` renders the conversation inside an extension-origin iframe. It uses the extension account and the same comment store as the side panel. A Chrome runtime port connects that frame to the top-level content script using a per-frame random ticket. Account tokens and message bodies stay in the extension frame. The content script receives the thread anchors needed to draw highlights.
 

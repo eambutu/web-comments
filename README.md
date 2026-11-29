@@ -5,7 +5,7 @@ Web Comments lets you save a webpage or PDF, annotate a passage, and keep the di
 | Start here | What you can do |
 |---|---|
 | [Web library](https://web-comments-rysl.onrender.com/library) | Import public URLs, reopen private snapshots, and annotate in the browser. |
-| [Playground](https://web-comments-rysl.onrender.com/playground) | Try the shared panel with a sample webpage and PDF, or sign in to save real comments on the sample. |
+| [Playground](https://web-comments-rysl.onrender.com/playground) | Try passage comments on a sample article, compare the side panel, or sign in to save comments. |
 | [Chrome download](https://web-comments-rysl.onrender.com/downloads/chrome-extension.zip) | Annotate the page you are currently viewing, including pages you can access in your signed-in browser. |
 
 ## Save a document and start a thread
@@ -21,7 +21,11 @@ The library preserves readable HTML structure or a private copy of the PDF. With
 
 ## Try the playground
 
-In **Try sample**, select a passage, post an `@AI` comment, and click **Preview replies** to see a sample answer. Try **Open as PDF** to exercise the PDF viewer. The sample clears on reload. **My account** uses your real account and saves annotations on the sample.
+The sample article opens with **In-page** comments. Select text or click **Select a sample passage**, then **+ Comment**. Click a highlight or a numbered marker to open its thread. **Comments** lists all threads, including resolved ones. Add `@AI` to a comment and click **Preview replies** to see a sample answer.
+
+Choose **Side panel** to compare the same discussion in the other layout. **Open as PDF** opens the sample PDF with its own discussion. Sample comments clear on reload. **My account** saves comments for your account across visits.
+
+Run `npm run test:playground` to exercise both layouts, sample replies, PDF switching, and signed-in persistence in Chromium. Set `CHROMIUM_PATH` to use an installed browser and `PLAYGROUND_SCREENSHOTS` to save desktop and narrow screenshots. The default account backend is a local fixture. Set `INLINE_EVAL_SUPABASE_URL` and `INLINE_EVAL_PUBLISHABLE_KEY` to test against a migrated local Supabase with auto-confirmed email signups.
 
 ## Annotate in Chrome
 
