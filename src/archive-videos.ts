@@ -35,7 +35,14 @@ export function mountVideos(frame:HTMLIFrameElement,entries:ArchiveVideo[],read?
     if (!entry || !read) { unavailable(video);return; }
     let request=requests.get(entry.digest);
     if (!request) { request=load(entry,read);requests.set(entry.digest,request); }
-    void request.then(url=>{if (active() && video.isConnected) video.src=url;}).catch(()=>unavailable(video));
+    void request.then(url=>{
+      if (!active() || !video.isConnected) return;
+      video.src=url;
+      if (video.hasAttribute('data-wc-autoplay') && !win.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        video.muted=true;
+        void video.play().catch(()=>{});
+      }
+    }).catch(()=>unavailable(video));
   }
   const observer=new win.IntersectionObserver(changes=>{
     for (const change of changes) if (change.isIntersecting) {

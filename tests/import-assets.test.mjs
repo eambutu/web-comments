@@ -363,3 +363,88 @@ test('Distill articles keep the template layout, math, numbered citations, footn
   assert.equal(observed(partial,'archive','unavailable').find(a=>a.kind==='data').context,'Distill template');
   assert.ok(parseHTML(fallback.archive.html).document.querySelector('d-cite .citation-number'));
 });
+
+test('large framework stylesheets keep the rules this page uses, escaped utility classes and range media queries',async()=>{
+  // Reduced from OpenAI's 640 KB Tailwind sheet and Goodfire's fluid root font size.
+  const url=new URL('https://news.example/index/story/');
+  const unused=Array.from({length:16000},(_,i)=>'.unused-'+i+'{color:red;padding:'+i+'px}').join('\n');
+  const css=unused+'\n.nav-desktop\\:hidden{display:none}\n.\\[clip-path\\:inset\\(0_0_100\\%_0\\)\\]{clip-path:inset(0 0 100% 0)}'+
+    '\n.md\\:flex:hover{display:flex}\n.never\\:used{color:blue}\n@media (width<=1440px){html{font-size:calc(.39866rem + .66815vw)}}'+
+    '\n@media (400px<width){.wide{margin:0}}\n@media print{.unused-print{color:red}}\n.icon{background:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 4 4%22%3E%3Ccircle r=%222%22 cx=%222%22 cy=%222%22/%3E%3C/svg%3E")}'+
+    '\n.quote::before{content:"</style><b>"}';
+  assert.ok(css.length>512000);
+  const source='<html><head><link rel="stylesheet" href="/app.css"></head><body><main><h1 class="quote">Story</h1>'+
+    '<nav id="drawer" class="nav-desktop:hidden [clip-path:inset(0_0_100%_0)] md:flex">Menu <button type="submit" form="x" class="icon">Open</button></nav><p class="wide">Text.</p></main></body></html>';
+  const audit=new ImportAudit();
+  const result=await articleSnapshots(source,url,async (asset,kind)=>kind==='style'?withBytes(asset,Buffer.from(css),'text/css'):null,audit);
+  const {document}=parseHTML(result.archive.html);
+  const saved=Array.from(document.querySelectorAll('style'),style=>style.textContent).join('\n');
+  assert.ok(saved.length<5000,'unused rules are dropped');
+  for (const kept of ['.nav-desktop\\:hidden{display:none}','.\\[clip-path\\:inset\\(0_0_100\\%_0\\)\\]','.md\\:flex:hover','(width<=1440px)','(400px< width)'])
+    assert.ok(saved.includes(kept),kept);
+  assert.ok(!saved.includes('never\\:used') && !saved.includes('unused-print'));
+  assert.match(saved,/url\("data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+"\)/);
+  assert.ok(saved.includes('content:"\\3c /style>\\3c b>"'));
+  assert.equal(observed(audit,'archive','stylesheet-size-limit').length,0);
+  // Buttons keep their labels and icons as inert buttons.
+  const button=document.querySelector('#drawer button');
+  assert.equal(button.getAttribute('type'),'button');
+  assert.equal(button.hasAttribute('form'),false);
+});
+
+test('KaTeX auto-render math is typeset with the delimiters the page passes',async()=>{
+  // Reduced from the reward-hacking article, which renders TeX with KaTeX in the browser.
+  const source='<html><head><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">'+
+    '<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" '+
+    'onload="renderMathInElement(document.body, {delimiters: [{left: \'$$\', right: \'$$\', display: true}, {left: \'\\\\(\', right: \'\\\\)\', display: false}], ignoredTags: [\'code\']});"></script>'+
+    '</head><body><article><h1>Math</h1><p>Sample \\(k\\) rollouts for each of \\(M\\) prompts, with $$g=\\frac{1}{M}\\sum_{m} A_{m}$$ and \\(\\{x\\}\\).</p>'+
+    '<p><code>\\(raw\\)</code> and $5 or \\[not a delimiter here\\].</p><p id="plain">Today&rsquo;s LMs are known &amp; <em>learning</em> is hard.</p></article></body></html>';
+  const result=await articleSnapshots(source,new URL('https://blog.example/post.html'),async ()=>null);
+  const {document}=parseHTML(result.archive.html);
+  assert.equal(document.querySelectorAll('p .katex').length,4);
+  assert.equal(document.querySelectorAll('p .katex-display').length,1);
+  assert.equal(document.querySelector('code').textContent,'\\(raw\\)');
+  assert.match(document.body.textContent,/\$5 or \\\[not a delimiter here\\\]/);
+  assert.ok(!/\\\(k\\\)|\$\$g/.test(document.body.textContent));
+  // Text without math keeps every node, including those split at character references.
+  assert.equal(document.querySelector('#plain').textContent,'Today’s LMs are known & learning is hard.');
+});
+
+test('a chart whose script reveals series from a button replays as a script figure, and muted autoplay loops keep playing',async()=>{
+  // Reduced from the reward-hacking article's Figure 4 and its looping MP4 figures.
+  const shapes=Array.from({length:900},(_,i)=>'<circle cx="'+(i%30)+'" cy="'+(i%29)+'" r=".2"/>').join('');
+  const source='<html><body><article><h1>Figures</h1><figure id="fig-3"><div id="fig3-int"><svg viewBox="0 0 30 30">'+shapes+
+    '<path id="curve-infl--a" d="M0 0L30 30"/></svg><div class="fig4-spoil"><button type="button" id="fig4-spoil-btn">Spoil our results</button></div></div>'+
+    '<figcaption>Figure 4.</figcaption></figure><figure id="loop"><video src="loop.mp4" autoplay loop muted playsinline></video></figure>'+
+    '<script>(function(){var box=document.getElementById(\'fig3-int\'),btn=document.getElementById(\'fig4-spoil-btn\');'+
+    'box.querySelector(\'#curve-infl--a\').style.opacity=0;btn.onclick=function(){box.querySelector(\'#curve-infl--a\').style.opacity=1;};})();</script>'+
+    '</article></body></html>';
+  const result=await articleSnapshots(source,new URL('https://blog.example/post.html'),async (url,kind)=>kind==='video'?withBytes(url,mp4,'video/mp4'):null);
+  assert.equal(result.archive.figures.length,1);
+  assert.match(result.archive.figures[0].markup,/id="fig-3"/);
+  assert.match(result.archive.figures[0].script,/fig4-spoil-btn/);
+  const {document}=parseHTML(result.archive.html);
+  assert.ok(document.querySelector('#fig-3 [data-wc-figure-slot], #fig-3[data-wc-figure-slot]') || document.querySelector('[data-wc-figure-slot]'));
+  assert.equal(document.querySelectorAll('#fig-3 svg circle').length,900,'the static chart stays under the replay');
+  const video=document.querySelector('video[data-wc-video]');
+  assert.equal(video.getAttribute('data-wc-video'),digest);
+  assert.ok(video.hasAttribute('data-wc-autoplay') && video.hasAttribute('loop') && video.hasAttribute('muted'));
+});
+
+test('script-placed margin notes float beside their markers, and narrow windows show the footnote list',async()=>{
+  // Reduced from the reward-hacking article's sidenote script.
+  const source='<html><head><style>.text { max-width: 704px; margin: 0 auto; } .footnotes { display: none; } '+
+    '.sidenote { position: absolute; display: none; } .sidenotes-on .sidenote { display: block; }</style></head><body><div class="post"><div class="text">'+
+    '<h1>Notes</h1><p>Claim<sup class="fnref" id="fnref-1"><a href="#fn-1">1</a></sup> and more text.</p></div>'+
+    '<div class="text footnotes"><ol><li id="fn-1">The <a href="#sec-2">detail</a>. <a class="fnback" href="#fnref-1">&#8617;</a></li></ol></div></div>'+
+    '<script>(function () { var refs = Array.prototype.slice.call(document.querySelectorAll(\'sup.fnref > a[href^="#fn-"]\'));'+
+    ' var d = document.createElement(\'aside\'); d.className = \'sidenote\'; var GAP = 60, W = 250, MIN = 180; })();</script></body></html>';
+  const result=await articleSnapshots(source,new URL('https://blog.example/post.html'),async ()=>null);
+  const {document}=parseHTML(result.archive.html);
+  const note=document.querySelector('p > sup.fnref + span.sidenote[data-wc-sidenote]');
+  assert.equal(note.textContent.trim(),'1The detail.');
+  assert.equal(note.querySelector('a[href="#sec-2"]').textContent,'detail');
+  const css=Array.from(document.querySelectorAll('style'),style=>style.textContent).join('\n');
+  assert.ok(css.includes('@media (min-width:1232px){[data-wc-sidenote].sidenote{display:block;position:relative;float:right;clear:right;'));
+  assert.ok(css.includes('.footnotes{display:block !important}'));
+});

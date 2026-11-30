@@ -51,6 +51,9 @@ export function prepareVideos(document:Document,base:URL,address:URL) {
     for (const name of ['id','class','style','width','height','aria-label','poster','loop','muted']) {
       if (original.hasAttribute(name)) element.setAttribute(name,original.getAttribute(name)!);
     }
+    // Muted autoplay loops are part of the figure. The frame forbids the attribute, so the
+    // library starts playback itself.
+    if (original.hasAttribute('autoplay') && original.hasAttribute('muted')) element.setAttribute('data-wc-autoplay','');
     const context=assetContext(original);
     original.replaceWith(element);
     const source=assetSource(sources[0] ?? original.querySelector('source[src]')?.getAttribute('src'),base);

@@ -1,5 +1,6 @@
 import { parseHTML } from 'linkedom';
 import postcss, { type AtRule, type Rule } from 'postcss';
+import { styleText } from './css-text';
 import { maxArchiveFigures, maxFigureCss, maxFigureMarkup, maxFigureScript, type ArchiveFigure } from '../shared/article-archive';
 
 // A canvas figure the publisher draws with an inline script. The script runs later in
@@ -12,16 +13,24 @@ const quote=(value:string)=>value.replace(/[&<>"]/g,char=>'&#'+char.charCodeAt(0
 export function prepareFigures(document:Document):PreparedFigure[] {
   const scripts=Array.from(document.querySelectorAll('script:not([src])')).filter(script=>
     scriptTypes.has((script.getAttribute('type') ?? '').trim().toLowerCase()) && script.textContent?.trim());
-  const hosts=new Set<Element>();
-  for (const canvas of document.querySelectorAll('canvas')) {
-    const host=canvas.closest('figure[id]') ?? canvas.closest('[id]');
-    if (host && !['html','body','main','article'].includes(host.localName) && host.querySelectorAll('*').length<=400) hosts.add(host);
+  // Each host with the ids a publisher script would use to find it: the host's own and
+  // those between it and the canvas or button the script drives.
+  const hosts=new Map<Element,Set<string>>();
+  function addHost(host:Element|null,trigger:Element,maxElements:number) {
+    if (!host || ['html','body','main','article'].includes(host.localName) || host.querySelectorAll('*').length>maxElements) return;
+    const ids=hosts.get(host) ?? new Set<string>();
+    for (let node:Element|null=trigger;node && node!==host.parentElement;node=node.parentElement) if (node.id) ids.add(node.id);
+    hosts.set(host,ids);
   }
+  for (const canvas of document.querySelectorAll('canvas')) addHost(canvas.closest('figure[id]') ?? canvas.closest('[id]'),canvas,400);
+  // A chart whose script reveals or toggles series from a button, such as "Spoil our
+  // results", has its interaction in the script too. Its SVG can hold over a thousand shapes.
+  for (const button of document.querySelectorAll('figure[id] button')) addHost(button.closest('figure[id]'),button,4000);
+  const escapeId=(id:string)=>id.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   const prepared:PreparedFigure[]=[];
-  for (const host of hosts) {
+  for (const [host,ids] of hosts) {
     if (prepared.length>=maxArchiveFigures) break;
-    const id=host.id;
-    const pattern=new RegExp('[\'"#]'+id.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'[\'"\\s.:\\[]');
+    const pattern=new RegExp('[\'"#](?:'+[...ids].map(escapeId).join('|')+')[\'"\\s.:\\[]');
     const script=scripts.filter(node=>pattern.test(node.textContent!)).map(node=>node.textContent).join('\n;\n');
     if (!script || script.length>maxFigureScript) continue;
     const clone=host.cloneNode(true) as Element;
@@ -115,7 +124,7 @@ export function finishFigures(figures:PreparedFigure[],sheets:string[]):ArchiveF
       });
     }
     // Keep the slot and the frame aligned. Without its rules the script still runs unstyled.
-    let css=kept.toString().replaceAll('<','\\3c ');
+    let css=styleText(kept);
     if (css.length>maxFigureCss) css='';
     result.push({markup:figure.open+figure.markup+figure.close,css,script:figure.script,htmlClass:figure.htmlClass,bodyClass:figure.bodyClass});
   }

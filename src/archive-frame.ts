@@ -16,6 +16,14 @@ export function mountArchive(frame:HTMLIFrameElement,archive:ArticleArchive,read
         node instanceof doc.defaultView!.HTMLUnknownElement) event.allowedTags[event.tagName]=true;
   });
   purifier.addHook('uponSanitizeAttribute',(node,event)=>{
+    // DOMPurify drops ids that share a name with a document or form property, such as
+    // "method" or "title", which breaks the publisher's anchors and #id styles. Only
+    // names on forms, images and embedded objects can shadow document properties,
+    // and the saved frame has none of the first and third.
+    if (event.attrName==='id' && /^[\w:.-]{1,255}$/.test(event.attrValue) && !['img','form','object','embed','iframe'].includes(node.localName)) {
+      event.forceKeepAttr=true;
+      return;
+    }
     if (event.attrName==='src') {
       event.keepAttr=node.localName==='img' && /^data:image\/(?:jpeg|png|gif|webp|avif|svg\+xml);base64,/i.test(event.attrValue);
     } else if (event.attrName==='poster') {
@@ -39,11 +47,13 @@ export function mountArchive(frame:HTMLIFrameElement,archive:ArticleArchive,read
   const html=purifier.sanitize(archive.html,{
     WHOLE_DOCUMENT:true,RETURN_DOM:true,
     ADD_TAGS:['use'],
+    // DOMPurify only accepts data URIs in src and href. The hook above limits posters to data images.
+    ADD_URI_SAFE_ATTR:['poster'],
     CUSTOM_ELEMENT_HANDLING:{tagNameCheck:/^[a-z][a-z0-9]*-[a-z0-9._-]*$/,attributeNameCheck:/^(?!on)[a-z][a-z0-9_.:-]*$/,allowCustomizedBuiltInElements:false},
     FORBID_TAGS:['script','noscript','iframe','frame','frameset','object','embed','base','meta','link',
-      'form','input','textarea','select','button','audio','source','track','template','foreignobject',
+      'form','input','textarea','select','audio','source','track','template','foreignobject',
       'animate','animatemotion','animatetransform','set'],
-    FORBID_ATTR:['srcdoc','srcset','background','ping','download','autofocus','autoplay','contenteditable','action','formaction'],
+    FORBID_ATTR:['form','popovertarget','commandfor','srcdoc','srcset','background','ping','download','autofocus','autoplay','contenteditable','action','formaction'],
   });
   // Plot generators keep glyphs and markers in defs and draw them with local use elements.
   for (const svg of html.querySelectorAll('svg')) {
