@@ -101,31 +101,79 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
       first.nodes[0]?.value:null;
     return {raw,url:webUrl(raw ?? null,baseUrl)};
   }
-  // Request what a stylesheet will need: each font face's first source, other CSS
-  // images, and imported sheets. Fallback font formats load only if the first fails.
-  async function prefetchSheet(css:string,baseUrl:URL,ancestors:Set<string>):Promise<void> {
-    if (css.length>512000 || !/url\s*\(|@import/i.test(css)) return;
+  // Request what a stylesheet will need: other CSS images and imported sheets.
+  // Font faces wait until every sheet is parsed, so only families the page uses load.
+  type ParsedSheet={root:ReturnType<typeof postcss.parse>;baseUrl:URL};
+  async function prefetchSheet(css:string,baseUrl:URL,ancestors:Set<string>,parsed:ParsedSheet[]):Promise<void> {
+    if (css.length>512000) return;
     let root;
     try { root=postcss.parse(css); } catch { return; }
+    parsed.push({root,baseUrl});
     const nested:Promise<void>[]=[];
     // Match the inlining order: declarations first, then imported sheets.
     root.walkDecls(decl=>{
-      if (!/url\s*\(/i.test(decl.value)) return;
-      const urls=cssUrls(decl);
-      const font=isFontSource(decl);
-      for (const raw of font?urls.slice(0,1):urls) {
+      if (!/url\s*\(/i.test(decl.value) || isFontSource(decl)) return;
+      for (const raw of cssUrls(decl)) {
         if (/^data:/i.test(raw)) continue;
         const url=webUrl(raw,baseUrl);
-        if (url) request(url,font?'font':'image');
+        if (url) request(url,'image');
       }
     });
     root.walkAtRules(/^import$/i,rule=>{
       const {url}=importUrlOf(rule,baseUrl);
       if (!url || ancestors.has(url.href) || ancestors.size>=4) return;
       nested.push(request(url,'style').pending.then(asset=>asset?
-        prefetchSheet(asset.body.toString('utf8'),asset.url,new Set([...ancestors,url.href])):undefined));
+        prefetchSheet(asset.body.toString('utf8'),asset.url,new Set([...ancestors,url.href]),parsed):undefined));
     });
     await Promise.all(nested);
+  }
+  const familyName=(value:string)=>value.trim().replace(/^(['"])(.*)\1$/,'$2').trim().toLowerCase();
+  function faceFamily(face:AtRule) {
+    let family:string|undefined;
+    face.each(node=>{ if (node.type==='decl' && node.prop.toLowerCase()==='font-family') family=familyName(node.value); });
+    return family;
+  }
+  // Families named by a rule that matches an element, an inline style, an SVG
+  // attribute or a custom property. Unknown selectors count as matching.
+  let usedFamilies:Set<string>|undefined;
+  function findUsedFamilies(sheets:ParsedSheet[]) {
+    const declared=new Set<string>();
+    for (const {root} of sheets) root.walkAtRules(/^font-face$/i,face=>{ const family=faceFamily(face);if (family) declared.add(family); });
+    const used=new Set<string>();
+    const names=(value:string)=>{
+      const lower=value.toLowerCase();
+      return [...declared].filter(family=>lower.includes(family));
+    };
+    const matches=new Map<string,boolean>();
+    function matched(selector:string) {
+      let result=matches.get(selector);
+      if (result===undefined) {
+        const host=selector.replace(/::?(?:before|after|first-line|first-letter|marker|placeholder|selection|backdrop)\b/gi,'')
+          .replace(/::?[\w-]+(?:\([^)]*\))?/g,match=>/^:(?:not|is|where|has)\(/i.test(match)?match:'').trim() || '*';
+        try { result=!!document.querySelector(host); } catch { result=true; }
+        matches.set(selector,result);
+      }
+      return result;
+    }
+    for (const {root} of sheets) {
+      root.walkDecls(decl=>{
+        const prop=decl.prop.toLowerCase();
+        if (prop!=='font-family' && prop!=='font' && !prop.startsWith('--')) return;
+        if (decl.parent?.type==='atrule' && (decl.parent as AtRule).name.toLowerCase()==='font-face') return;
+        const families=names(decl.value);
+        if (!families.length || families.every(family=>used.has(family))) return;
+        const rule=decl.parent?.type==='rule'?decl.parent as postcss.Rule:undefined;
+        if (prop.startsWith('--') || !rule || rule.selectors.some(matched)) families.forEach(family=>used.add(family));
+      });
+    }
+    for (const node of document.querySelectorAll('[style],[font-family]')) {
+      names((node.getAttribute('style') ?? '')+' '+(node.getAttribute('font-family') ?? '')).forEach(family=>used.add(family));
+    }
+    return used;
+  }
+  function fontUsed(face:AtRule) {
+    const family=faceFamily(face);
+    return !usedFamilies || !family || usedFamilies.has(family);
   }
   async function dataUrl(raw:string,baseUrl:URL,kind:'font'|'image',context:string,htmlImage=false,deferred?:(()=>void)[]) {
     // Existing inline data is already offline. Keep only static resource types here.
@@ -175,6 +223,12 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
       }
     });
     const isFont=isFontSource(declaration);
+    if (isFont && !fontUsed(declaration.parent as AtRule)) {
+      audit?.record('archive','font',cssUrls(declaration).map(raw=>assetSource(raw,baseUrl))[0] ?? '(no URL)',
+        baseUrl.href+' · @font-face','omitted','unused-font','No element in the saved page uses this font family.');
+      declaration.parent!.remove();
+      return;
+    }
     const fontFailures:(()=>void)[]=[];
     for (const node of urls) {
       const raw=node.nodes[0]?.type==='string'?node.nodes[0].value:valueParser.stringify(node.nodes).trim();
@@ -325,17 +379,28 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     if (url) request(url,'image');
   }
   const sheets=[...document.querySelectorAll('style'),...document.querySelectorAll('link')];
-  const prefetched=Promise.all([
-    ...sheets.map(node=>{
-      if (node.localName==='style') return prefetchSheet(node.textContent ?? '',base,new Set([base.href]));
-      const rel=node.getAttribute('rel')?.toLowerCase().split(/\s+/) ?? [];
-      const url=webUrl(node.getAttribute('href'),base);
-      if (!url || !rel.includes('stylesheet') || rel.includes('alternate') || node.hasAttribute('disabled')) return;
-      return request(url,'style').pending.then(asset=>asset?
-        prefetchSheet(asset.body.toString('utf8'),asset.url,new Set([asset.url.href])):undefined);
-    }),
-    ...Array.from(document.querySelectorAll('[style]'),node=>prefetchSheet('x{'+node.getAttribute('style')+'}',base,new Set())),
-  ]).catch(()=>{});
+  const parsedSheets:ParsedSheet[]=[];
+  const prefetched=Promise.all(sheets.map(node=>{
+    if (node.localName==='style') return prefetchSheet(node.textContent ?? '',base,new Set([base.href]),parsedSheets);
+    const rel=node.getAttribute('rel')?.toLowerCase().split(/\s+/) ?? [];
+    const url=webUrl(node.getAttribute('href'),base);
+    if (!url || !rel.includes('stylesheet') || rel.includes('alternate') || node.hasAttribute('disabled')) return;
+    return request(url,'style').pending.then(asset=>asset?
+      prefetchSheet(asset.body.toString('utf8'),asset.url,new Set([asset.url.href]),parsedSheets):undefined);
+  })).then(()=>{
+    for (const node of document.querySelectorAll('[style]')) {
+      const css='x{'+node.getAttribute('style')+'}';
+      if (/url\s*\(/i.test(css)) void prefetchSheet(css,base,new Set(),[]);
+    }
+    usedFamilies=findUsedFamilies(parsedSheets);
+    // Each used face's first source. Later formats load only if it fails.
+    for (const {root,baseUrl} of parsedSheets) root.walkDecls(decl=>{
+      if (!isFontSource(decl) || !fontUsed(decl.parent as AtRule)) return;
+      const raw=cssUrls(decl).find(raw=>!/^data:/i.test(raw));
+      const url=raw && webUrl(raw,baseUrl);
+      if (url) request(url,'font');
+    });
+  }).catch(()=>{});
   for (let index=0;index<figures.length;index+=4) {
     const batch=figures.slice(index,index+4);
     await Promise.all(batch.map(([,raw])=>{

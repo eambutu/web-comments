@@ -142,22 +142,33 @@ export function assetSizeLimit(kind:AssetKind,type:string) {
   return kind==='image'?maxArticleImageBytes:kind==='style'?512000:1024*1024;
 }
 
-// Like a browser's per-host connection pool, cap parallel asset downloads so a
-// stylesheet with dozens of font faces does not open dozens of connections at once.
-function limitParallel(maxParallelDownloads:number) {
+// Like a browser's per-host connection pool, cap parallel asset downloads to each
+// host so a stylesheet with dozens of font faces does not open dozens of connections.
+// Separate hosts (a font CDN beside the publisher) download independently.
+export function limitJobs(max:number) {
   let active=0;
   const queue:(()=>void)[]=[];
   return async <T>(task:()=>Promise<T>)=>{
-    if (active>=maxParallelDownloads) await new Promise<void>(resolve=>queue.push(resolve));
-    active++;
+    // A finished job hands its slot straight to the next waiter.
+    if (active>=max) await new Promise<void>(resolve=>queue.push(resolve));
+    else active++;
     try { return await task(); }
-    finally { active--;queue.shift()?.(); }
+    finally {
+      const next=queue.shift();
+      if (next) next();
+      else active--;
+    }
   };
 }
 
 export function loadPublicAssets(signal:AbortSignal,audit?:ImportAudit,read=download,videoSignal=()=>signal):LoadAsset {
-  const limitAssets=limitParallel(8),limitVideos=limitParallel(4);
-  return budgetAssets(async (url,kind)=>(kind==='video'?limitVideos:limitAssets)(()=>read(importUrl(url.href),kind==='video'?videoSignal():signal,acceptAsset[kind],
+  const hosts=new Map<string,ReturnType<typeof limitJobs>>(),limitVideos=limitJobs(4);
+  const limitHost=(host:string)=>{
+    let limit=hosts.get(host);
+    if (!limit) hosts.set(host,limit=limitJobs(6));
+    return limit;
+  };
+  return budgetAssets(async (url,kind)=>(kind==='video'?limitVideos:limitHost(url.hostname))(()=>read(importUrl(url.href),kind==='video'?videoSignal():signal,acceptAsset[kind],
     type=>assetSizeLimit(kind,type))),signal,audit,videoSignal);
 }
 
