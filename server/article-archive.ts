@@ -7,6 +7,7 @@ import { documentTooComplex, inlineSvg, rasterMime } from './article-image';
 import { describeFailure, type AssetKind, type LoadAsset, type ArticleAsset } from './public-document';
 import { assetContext, assetSource, auditSvgReferences, mediaSource, type ImportAudit } from './import-audit';
 import { captureVideos, prefetchVideos, prepareVideos } from './archive-video';
+import { canvasPlaceholder, finishFigures, prepareFigures, slotFigures } from './archive-figures';
 
 function webUrl(value:string|null,base:URL) {
   if (!value?.trim()) return null;
@@ -299,6 +300,8 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
   }
 
   const stripped='script,noscript,iframe,frame,frameset,object,embed,portal,base,meta,template,foreignObject,animate,animateMotion,animateTransform,set,form,input,select,textarea,button';
+  // Capture script-drawn canvas figures before their scripts are removed.
+  const scriptFigures=prepareFigures(document);
   if (audit) {
     for (const media of document.querySelectorAll('audio,canvas,iframe,frame,object,embed')) {
       audit.record('archive','media',mediaSource(media,base),assetContext(media),'omitted','interactive-media',
@@ -312,6 +315,13 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
   document.querySelectorAll(stripped).forEach(node=>node.remove());
   for (const media of document.querySelectorAll('audio,canvas')) {
     const poster=media.getAttribute('poster');
+    if (!poster && media.localName==='canvas') {
+      // Never leave blank space where a script drew the figure.
+      const link=new URL(address);
+      link.hash=media.closest('[id]')?.id ?? '';
+      media.replaceWith(canvasPlaceholder(document,link.href));
+      continue;
+    }
     if (!poster) { media.remove();continue; }
     const image=document.createElement('img');
     for (const attr of ['style','class','id','width','height']) {
@@ -320,6 +330,10 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     image.setAttribute('src',poster);
     image.setAttribute('alt',media.getAttribute('aria-label') ?? 'Video poster');
     media.replaceWith(image);
+  }
+  slotFigures(document,scriptFigures);
+  if (audit) for (const {host} of scriptFigures) {
+    audit.record('archive','media','inline script','#'+host.id,'saved','script-figure','Replays the publisher script in a sandboxed frame without network access.');
   }
   const players=prepareVideos(document,base,address);
   let textFallback:string|null=null;
@@ -462,11 +476,13 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     if (!await wantTextFallback) textFallback=null;
     else if (emptyLayout) return failed('empty-layout','No article text, image or video remained.');
   }
+  const savedFigures=scriptFigures.length?finishFigures(scriptFigures,Array.from(document.querySelectorAll('style'),style=>style.textContent ?? '')):[];
   const html='<!doctype html>'+document.documentElement.outerHTML;
   if (Buffer.byteLength(html)>maxArchiveBytes) return failed('archive-bytes','The final saved layout exceeded 12 MiB.');
   const note=[omittedMedia?'Embedded media can be opened on the original page.':'',
     missing.size?'Some source assets could not be saved.':''].filter(Boolean).join(' ');
   const bundle:ArticleArchive={version:1,html,missingAssets:missing.size};
   if (videoFiles.length) bundle.videos=videoFiles.map(file=>file.video);
+  if (savedFigures.length) bundle.figures=savedFigures;
   return {bundle,title,note,textFallback,videoFiles};
 }

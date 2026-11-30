@@ -95,3 +95,5 @@
 .article-layouts button[aria-pressed="true"] { color:#fff; background:#285c50; border-color:#285c50; }
 .archive-status { padding:.6rem 1rem; }
 .article-archive { width:100%; height:calc(100dvh - 13rem); min-height:22rem; display:block; border:0; background:white; }
+.archive-shell { position:relative; overflow:hidden; }
+.archive-figure { position:absolute; border:0; background:transparent; color-scheme:normal; }
