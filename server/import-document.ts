@@ -4,7 +4,7 @@ import { cleanArticle } from './article-reader';
 import { describeFailure, download, ImportError, importUrl, loadPublicAssets, type LoadAsset } from './public-document';
 import type { ImportAudit } from './import-audit';
 
-export { assetSizeLimit, budgetAssets, fileTooLarge, ImportError, importUrl, isPublicAddress } from './public-document';
+export { assetSizeLimit, budgetAssets, fileTooLarge, ImportError, importUrl, isPublicAddress, loadPublicAssets } from './public-document';
 export { ImportAudit } from './import-audit';
 export { cleanArticle } from './article-reader';
 
@@ -14,20 +14,23 @@ const maxHtml=3*1024*1024;
 // These transforms take the same source and public asset loader. Neither consumes
 // the other's output. In comparison mode a failure leaves the other result usable.
 export async function articleSnapshots(source:string,url:URL,load:LoadAsset,mode:ArticleMode,audit?:ImportAudit) {
-  let reader:Awaited<ReturnType<typeof cleanArticle>>|undefined;
   let readerError:unknown;
-  if (mode!=='archive') {
-    try { reader=await cleanArticle(source,url,async asset=>(await load(asset,'image'))?.body ?? null,audit); }
-    catch (error) {
+  // Both layouts run concurrently and share the loader's request cache, so CPU-bound
+  // Reader image conversion overlaps the Saved layout's downloads.
+  const pendingReader=mode==='archive'?Promise.resolve(undefined):
+    cleanArticle(source,url,async asset=>(await load(asset,'image'))?.body ?? null,audit).catch(error=>{
       if (audit) audit.errors.reader=describeFailure(error);
-      if (mode==='reader') throw error;
       readerError=error;
-    }
-  }
-  const archive=mode==='reader'?null:await bundleArticle(source,url,load,!reader,audit).catch(error=>{
-    if (audit) audit.errors.archive=describeFailure(error);
-    return null;
-  });
+      return undefined;
+    });
+  const pendingArchive=mode==='reader'?Promise.resolve(null):
+    bundleArticle(source,url,load,mode==='archive'?true:pendingReader.then(reader=>!reader),audit).catch(error=>{
+      if (audit) audit.errors.archive=describeFailure(error);
+      return null;
+    });
+  const reader=await pendingReader;
+  if (mode==='reader' && readerError) throw readerError;
+  const archive=await pendingArchive;
   const attachments=archive?.videoFiles.length?{videoFiles:archive.videoFiles}:{};
   if (reader) return {...reader,archive:archive?.bundle ?? null,...attachments};
   if (!archive?.textFallback) throw readerError ?? new ImportError('This page could not be saved in its original layout.');

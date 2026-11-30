@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { parseHTML } from 'linkedom';
 import sharp from 'sharp';
-import { articleSnapshots, assetSizeLimit, budgetAssets, ImportAudit, ImportError } from '../dist/import-document.js';
+import { articleSnapshots, assetSizeLimit, budgetAssets, ImportAudit, ImportError, loadPublicAssets } from '../dist/import-document.js';
 
 const sites=JSON.parse(await readFile(new URL('./import-asset-sites.json',import.meta.url),'utf8'));
 const page=new URL(sites[0].url);
@@ -35,7 +35,7 @@ test('the two layouts explain images, video posters, canvas, publisher CSS and f
     if (url.pathname==='/not-image.png') assetSizeLimit(kind,'text/html');
     if (url.pathname==='/corrupt.png') return withBytes(url,Buffer.from('unrecognized image'),'image/png');
     if (kind==='style') return withBytes(new URL('https://cdn.example.org/layout/theme.css'),
-      Buffer.from('@font-face {font-family:test;src:url("face.woff2")} body {background-image:url("paper.png")}'),'text/css');
+      Buffer.from('@font-face {font-family:test;src:url("face.woff2")} body {font-family:test;background-image:url("paper.png")}'),'text/css');
     if (kind==='font') throw Object.assign(new Error('Font host could not be resolved.'),{code:'ENOTFOUND'});
     return withBytes(url,png,'image/png');
   };
@@ -143,6 +143,61 @@ test('reports distinguish the image count, shared request budget, byte budget an
   for (const url of [over,stopped]) audit.record('archive','image',url.href,'img','missing','unavailable','');
   assert.equal(observed(audit,'archive','download-byte-limit').length,1);
   assert.equal(observed(audit,'archive','timeout').length,1);
+});
+
+test('stylesheet fonts download in parallel within the deadline and fallback formats are not counted as missing',async()=>{
+  // Reduced from the reward-hacking page: KaTeX declares 20 font faces, each with woff2, woff and ttf sources.
+  const woff2=Buffer.from('wOF2fixture'),woff=Buffer.from('wOFFfixture');
+  const faces=Array.from({length:20},(_,i)=>'@font-face {font-family:KaTeX_'+i+';src:url(fonts/f'+i+'.woff2) format("woff2"),'+
+    'url(fonts/f'+i+'.woff) format("woff"),url(fonts/f'+i+'.ttf) format("truetype")}').join('')+
+    'article {font-family:'+Array.from({length:20},(_,i)=>'KaTeX_'+i).join(',')+'}';
+  const requests=[];
+  let active=0,peak=0;
+  const read=async (url,_signal,_accept,maxSize)=>{
+    requests.push(url.pathname);
+    active++;peak=Math.max(peak,active);
+    await new Promise(resolve=>setTimeout(resolve,25));
+    active--;
+    if (url.pathname==='/theme.css') return {url,body:Buffer.from(faces),contentType:'text/css',charset:undefined};
+    // The first face only loads from its second source.
+    if (url.pathname==='/fonts/f0.woff2') throw new ImportError('HTTP 404',422,'http-status');
+    const body=url.pathname==='/fonts/f0.woff'?woff:url.pathname.endsWith('.woff2')?woff2:png;
+    maxSize(url.pathname.startsWith('/fonts/')?'font/woff2':'image/png');
+    return {url,body,contentType:url.pathname.startsWith('/fonts/')?'font/woff2':'image/png',charset:undefined};
+  };
+  const audit=new ImportAudit();
+  // Serial requests would need 22 x 25 ms. The deadline only fits parallel downloads.
+  const signal=AbortSignal.timeout(400);
+  const snapshot=await articleSnapshots(article(''),page,loadPublicAssets(signal,audit,read),'archive',audit);
+  assert.ok(peak>1 && peak<=8,'peak concurrency '+peak);
+  assert.equal(snapshot.archive.missingAssets,0);
+  assert.deepEqual(audit.assets.filter(a=>a.kind==='font' && a.outcome==='missing'),[]);
+  assert.equal(audit.assets.filter(a=>a.kind==='font' && a.outcome==='saved').length,20);
+  assert.deepEqual(requests.filter(p=>/\.(?:woff|ttf)$/.test(p)),['/fonts/f0.woff'],'later formats load only after an earlier source fails');
+  assert.match(parseHTML(snapshot.archive.html).document.querySelector('style').textContent,/data:font\/woff;base64/);
+});
+
+test('font faces that no saved element uses are omitted without a download',async()=>{
+  // KaTeX's sheet declares its faces even when the page renders math with a script, which the saved layout removes.
+  const css='@font-face {font-family:"KaTeX_Main";src:url(main.woff2)} .katex {font-family:KaTeX_Main}'+
+    '@font-face {font-family:Body;src:url(body.woff2)} article p:hover::after {font:12px Body}'+
+    '@font-face {font-family:Theme;src:url(theme.woff2)} :root {--heading:"Theme",serif} h1 {font-family:var(--heading)}'+
+    '@font-face {font-family:Chart;src:url(chart.woff2)}';
+  const requests=[];
+  const load=async (url,kind)=>{
+    requests.push(url.pathname);
+    if (kind==='style') return withBytes(url,Buffer.from(css),'text/css');
+    if (kind==='font') return withBytes(url,Buffer.from('wOF2fixture'),'font/woff2');
+    return withBytes(url,png,'image/png');
+  };
+  const audit=new ImportAudit();
+  const snapshot=await articleSnapshots(article('<svg><text font-family="Chart">1</text></svg>'),page,load,'archive',audit);
+  assert.deepEqual(requests.filter(p=>p.endsWith('.woff2')).sort(),['/body.woff2','/chart.woff2','/theme.woff2']);
+  assert.deepEqual(observed(audit,'archive','unused-font').map(a=>a.source),[page.origin+'/main.woff2']);
+  assert.equal(snapshot.archive.missingAssets,0);
+  const style=parseHTML(snapshot.archive.html).document.querySelector('style').textContent;
+  assert.doesNotMatch(style,/KaTeX_Main"?;/);
+  assert.equal(style.match(/@font-face/g).length,3);
 });
 
 test('the CLI writes both previews and an actionable offline report, and can fail on missing assets',async t=>{

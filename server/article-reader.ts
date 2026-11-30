@@ -4,7 +4,8 @@ import { articleTags } from '../shared/article-html';
 import { articleLayout } from './article-layout';
 import { articleImageData } from './reader-image';
 import { inlineSvg } from './article-image';
-import { describeFailure, ImportError } from './public-document';
+import { availableParallelism } from 'node:os';
+import { describeFailure, ImportError, limitJobs } from './public-document';
 import { assetContext, assetSource, auditSvgReferences, mediaSource, type Failure, type ImportAudit } from './import-audit';
 
 const maxSnapshotBytes=750000;
@@ -207,35 +208,34 @@ export async function cleanArticle(source:string,url:URL,loadImage?:LoadImage,au
   const assets=pieces.filter((piece):piece is ImageAsset=>typeof piece!=='string');
   const images=new Map<ImageAsset,string>();
   const fetched=new Map<string,Promise<string|Failure|null>>();
-  // Keep conversion bounded while applying the byte budget in document order.
-  for (let index=0;index<assets.length;index+=3) {
-    const batch=assets.slice(index,index+3);
-    const encoded=await Promise.all(batch.map(async ({source})=>{
-      if (Buffer.isBuffer(source)) return articleImageData(source,true);
-      if (!loadImage) return null;
-      let pending=fetched.get(source.href);
-      if (!pending) {
-        pending=loadImage(source).then(bytes=>bytes?articleImageData(bytes):null).catch(error=>describeFailure(error));
-        fetched.set(source.href,pending);
-      }
-      return pending;
-    }));
-    for (const [i,asset] of batch.entries()) {
-      const data=encoded[i];
-      const markup=typeof data==='string'?'<img'+asset.attributes+' src="'+data+'" alt="'+escape(asset.alt)+'">':'';
-      const cost=Buffer.byteLength(markup)-Buffer.byteLength(asset.fallback);
-      if (markup && cost<=remaining) {
-        images.set(asset,markup);
-        remaining-=cost;
-        audit?.record('reader','image',asset.source instanceof URL?asset.source.href:'inline SVG',
-          assetContext(asset.element),'saved','embedded','Converted to an embedded WebP.');
-      } else {
-        issues.add('Some images could not be saved.');
-        const failure=typeof data==='string'?{code:'reader-snapshot-bytes',detail:'The image would exceed the 750000-byte Reader snapshot limit.'}:
-          data ?? {code:'unavailable',detail:'The asset loader returned no image.'};
-        audit?.record('reader','image',asset.source instanceof URL?asset.source.href:'inline SVG',
-          assetContext(asset.element),'missing',failure.code,failure.detail);
-      }
+  // Request every image at once, convert with one job per core, and apply the
+  // byte budget in document order.
+  const convert=limitJobs(availableParallelism());
+  const encoded=assets.map(({source})=>{
+    if (Buffer.isBuffer(source)) return convert(()=>articleImageData(source,true));
+    if (!loadImage) return Promise.resolve(null);
+    let pending=fetched.get(source.href);
+    if (!pending) {
+      pending=loadImage(source).then(bytes=>bytes?convert(()=>articleImageData(bytes)):null).catch(error=>describeFailure(error));
+      fetched.set(source.href,pending);
+    }
+    return pending;
+  });
+  for (const [i,asset] of assets.entries()) {
+    const data=await encoded[i];
+    const markup=typeof data==='string'?'<img'+asset.attributes+' src="'+data+'" alt="'+escape(asset.alt)+'">':'';
+    const cost=Buffer.byteLength(markup)-Buffer.byteLength(asset.fallback);
+    if (markup && cost<=remaining) {
+      images.set(asset,markup);
+      remaining-=cost;
+      audit?.record('reader','image',asset.source instanceof URL?asset.source.href:'inline SVG',
+        assetContext(asset.element),'saved','embedded','Converted to an embedded WebP.');
+    } else {
+      issues.add('Some images could not be saved.');
+      const failure=typeof data==='string'?{code:'reader-snapshot-bytes',detail:'The image would exceed the 750000-byte Reader snapshot limit.'}:
+        data ?? {code:'unavailable',detail:'The asset loader returned no image.'};
+      audit?.record('reader','image',asset.source instanceof URL?asset.source.href:'inline SVG',
+        assetContext(asset.element),'missing',failure.code,failure.detail);
     }
   }
   return {
