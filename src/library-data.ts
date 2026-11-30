@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { plainArticleHtml, plainArticlePrefix, type ArticleMode } from '../shared/article-mode';
+import { plainArticleHtml } from '../shared/article-text';
 import { isArticleArchive } from '../shared/article-archive';
 import { sanitizeArticle } from './article-sanitizer';
 import { loadArchive, prepareArchive, storeArchive, type SavedArchive } from './archive-storage';
@@ -16,7 +16,7 @@ type SavedArticle={
 export type Snapshot = {
   title:string;source:string;
 } & (
-  {kind:'html';html:string;hasReader:boolean;complete:boolean;note:string;
+  {kind:'html';html:string;complete:boolean;note:string;
     archive?:SavedArchive;archiveError?:string;saved?:SavedArticle}
   | {kind:'pdf';bytes:Blob;path?:string}
 );
@@ -67,7 +67,7 @@ function versionText(db:SupabaseClient,owner:string,version:Version) {
   return ()=>pending ??= read().catch(error=>{pending=undefined;throw error;});
 }
 
-export async function loadSnapshot(db:SupabaseClient,id:string,mode:ArticleMode):Promise<Snapshot> {
+export async function loadSnapshot(db:SupabaseClient,id:string):Promise<Snapshot> {
   const {data,error}=await db.from('wc_library').select('owner,version_id,snapshot_html,wc_pages!inner(source_url),'+
     'wc_versions!inner(title,kind,complete,extraction_note,pdf_path,fingerprint,content_hash,inline_text,text_path)').eq('page_id',id).maybeSingle();
   if (error) throw error;
@@ -84,10 +84,12 @@ export async function loadSnapshot(db:SupabaseClient,id:string,mode:ArticleMode)
   const markup=row.snapshot_html ?? '';
   const saved={page:{page_id:id,version_id:row.version_id},contentHash:version.content_hash,
     fingerprint:version.fingerprint,text:versionText(db,row.owner,version)};
+  // The stored markup is a text fallback, or Reader markup for versions saved before
+  // the Reader was retired. It is shown only when the saved layout cannot be opened.
   const snapshot:Snapshot={kind:'html',source,title:version.title,html:sanitizeArticle(markup),
-    hasReader:!markup.startsWith(plainArticlePrefix),complete:version.complete,note:version.extraction_note,saved};
+    complete:version.complete,note:version.extraction_note,saved};
   const fingerprint=(digest?:string)=>captureFingerprint(saved.contentHash,snapshot,markup,digest);
-  if (mode==='reader' || await fingerprint()===saved.fingerprint) return snapshot;
+  if (await fingerprint()===saved.fingerprint) return snapshot;
   try {
     const archive=await loadArchive(db,row.owner,saved.fingerprint);
     if (await fingerprint(archive.digest)===saved.fingerprint) snapshot.archive=archive;
@@ -96,12 +98,12 @@ export async function loadSnapshot(db:SupabaseClient,id:string,mode:ArticleMode)
   return snapshot;
 }
 
-export async function fetchSnapshot(db:SupabaseClient,url:string,mode:ArticleMode):Promise<Snapshot> {
+export async function fetchSnapshot(db:SupabaseClient,url:string):Promise<Snapshot> {
   const {data:{session}}=await db.auth.getSession();
   if (!session) throw new Error('Sign in to import a document.');
   const response=await fetch('/api/import',{
     method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},
-    body:JSON.stringify({url,mode}),
+    body:JSON.stringify({url}),
   });
   if (!response.ok) {
     const problem=await response.json().catch(()=>null);
@@ -113,14 +115,14 @@ export async function fetchSnapshot(db:SupabaseClient,url:string,mode:ArticleMod
     return {kind:'pdf',source,title:'PDF document',bytes:await response.blob()};
   }
   const {url:source,title,html,complete,note,archive}=await response.json();
-  return {kind:'html',source,title,html:sanitizeArticle(html),hasReader:!html.startsWith(plainArticlePrefix),complete,note,
+  return {kind:'html',source,title,html:sanitizeArticle(html),complete,note,
     archive:isArticleArchive(archive)?await prepareArchive(archive,db,session.user.id):undefined};
 }
 
 export async function saveLibrarySnapshot(db:SupabaseClient,owner:string,capture:Capture,snapshot:Snapshot) {
   if (snapshot.kind==='pdf') return {page:await saveCapture(db,owner,capture,{snapshotHtml:null}),snapshot};
   const contentHash=await hash(capture.text);
-  const markup=snapshot.hasReader?snapshot.html:plainArticleHtml(capture.text);
+  const markup=plainArticleHtml(capture.text);
   const fingerprint=await captureFingerprint(contentHash,capture,markup,snapshot.archive?.digest);
   if (snapshot.archive) await storeArchive(db,owner,fingerprint,snapshot.archive);
   const page=await saveCapture(db,owner,capture,{snapshotHtml:markup,identity:{contentHash,fingerprint}});

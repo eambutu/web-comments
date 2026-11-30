@@ -5,7 +5,7 @@
 - Read the [README](README.md) for the user flows, the [setup guide](docs/setup.md) for service setup, and the [architecture guide](docs/architecture.md) for code and data boundaries.
 - Verify the checkout and existing changes with `git status --short --branch`. The default branch of the shared [GitHub repository](https://github.com/eambutu/web-comments) is `main`.
 - Use Node.js 22 or later. Run `npm ci --include=dev`, `npm run check`, and `npm test` from the repo root. Both checks run without live service credentials. `npm test` rebuilds `dist` before executing its fixtures.
-- Start with the [sample-only setup](docs/setup.md#quick-start-without-supabase) for reader and panel UI. Use a local or separate development Supabase project for accounts, library imports, Storage, and RLS. For hosted work, verify which project and Render service are authorized targets.
+- Start with the [sample-only setup](docs/setup.md#quick-start-without-supabase) for the document and panel UI. Use a local or separate development Supabase project for accounts, library imports, Storage, and RLS. For hosted work, verify which project and Render service are authorized targets.
 
 ## Find the right code
 

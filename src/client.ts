@@ -1,6 +1,5 @@
 import { createClient, type AuthError, type SupabaseClient } from '@supabase/supabase-js';
 import { captureFingerprint, hash, type Capture } from './model';
-import type { ArticleMode } from '../shared/article-mode';
 import { upload } from '../shared/snapshot-storage';
 export { upload } from '../shared/snapshot-storage';
 
@@ -12,7 +11,6 @@ export type Config = {
   publishableKey:string;
   origin:string;
   clientId:string|null;
-  articleMode?:ArticleMode;
 };
 export async function loadConfig(address:string):Promise<Config> {
   const origin = new URL(address).origin;

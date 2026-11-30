@@ -28,7 +28,7 @@ jobs:
       - run: npm ci --include=dev
       # The hosted Ubuntu image includes Chrome with H.264 playback.
       - run: /usr/bin/google-chrome --version
-      - name: Capture Reader and Saved layout
+      - name: Capture the saved layout
         env:
           ARTICLE_URL: ${{ inputs.url }}
           CHROMIUM_PATH: /usr/bin/google-chrome

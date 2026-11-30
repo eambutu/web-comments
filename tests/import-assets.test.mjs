@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { parseHTML } from 'linkedom';
-import sharp from 'sharp';
 import { articleSnapshots, assetSizeLimit, budgetAssets, ImportAudit, ImportError, loadPublicAssets } from '../dist/import-document.js';
 
 const sites=JSON.parse(await readFile(new URL('./import-asset-sites.json',import.meta.url),'utf8'));
@@ -14,13 +13,13 @@ const page=new URL(sites[0].url);
 const article=body=>'<html><head><link rel="stylesheet" href="/theme.css"></head><body><article>'+
   '<h1>Import asset fixture</h1><p>This passage provides readable article text.</p>'+body+'</article>'+
   '<nav><img src="/logo.png" alt="Navigation logo"></nav></body></html>';
-const png=await sharp({create:{width:3,height:2,channels:3,background:'orange'}}).png().toBuffer();
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEElEQVR4nGP4v5QBghjgLABofgnZwwDl1wAAAABJRU5ErkJggg==','base64');
 const mp4=await readFile(new URL('./fixtures/motion.mp4',import.meta.url));
 const digest=createHash('sha256').update(mp4).digest('hex');
 const withBytes=(url,body,contentType)=>({url,body,contentType});
 const observed=(audit,layout,code)=>audit.assets.filter(a=>a.layout===layout && a.code===code);
 
-test('the two layouts explain images, video posters, canvas, publisher CSS and failed asset requests',async()=>{
+test('the saved layout explains images, video posters, canvas, publisher CSS and failed asset requests',async()=>{
   // Reduced cases from the reward-hacking page, plus controlled network failures.
   const source=article('<figure id="fig-2"><img src="figures/rh/fig_toy_example.png" alt="Example"></figure>'+
     '<figure id="vid-explainer"><video src="explainer.mp4" poster="cover.jpg"></video></figure>'+
@@ -40,22 +39,17 @@ test('the two layouts explain images, video posters, canvas, publisher CSS and f
     return withBytes(url,png,'image/png');
   };
   const audit=new ImportAudit();
-  const run=trace=>articleSnapshots(source,page,budgetAssets(fetch,new AbortController().signal,trace),'both',trace);
+  const run=trace=>articleSnapshots(source,page,budgetAssets(fetch,new AbortController().signal,trace),trace);
   const snapshot=await run(audit);
   assert.deepEqual(audit.errors,{});
   assert.equal(requests.filter(u=>u.endsWith('/missing.png')).length,1);
-  for (const layout of ['reader','archive']) {
-    assert.equal(observed(audit,layout,'http-status')[0].source,page.origin+'/missing.png');
-    assert.match(observed(audit,layout,'http-status')[0].detail,/404/);
-    assert.match(observed(audit,layout,'unsupported-content-type')[0].detail,/text\/html/);
-    assert.deepEqual(observed(audit,layout,'interactive-media').map(x=>x.context),layout==='reader'?['#vid-explainer','#anim-rollouts']:['#anim-rollouts']);
-    assert.equal(observed(audit,layout,'svg-reference')[0].outcome,'omitted');
-    assert.ok(audit.assets.some(x=>x.layout===layout && x.outcome==='saved' && x.source.endsWith('fig_toy_example.png') && x.context.includes('#fig-2')));
-  }
-  assert.equal(observed(audit,'reader','image-format').length,1);
+  assert.equal(observed(audit,'archive','http-status')[0].source,page.origin+'/missing.png');
+  assert.match(observed(audit,'archive','http-status')[0].detail,/404/);
+  assert.match(observed(audit,'archive','unsupported-content-type')[0].detail,/text\/html/);
+  assert.deepEqual(observed(audit,'archive','interactive-media').map(x=>x.context),['#anim-rollouts']);
+  assert.equal(observed(audit,'archive','svg-reference')[0].outcome,'omitted');
+  assert.ok(audit.assets.some(x=>x.outcome==='saved' && x.source.endsWith('fig_toy_example.png') && x.context.includes('#fig-2')));
   assert.equal(observed(audit,'archive','unsupported-bytes').length,1);
-  assert.ok(observed(audit,'reader','reader-selection').some(x=>x.source.endsWith('/logo.png')));
-  assert.equal(observed(audit,'reader','reader-styling').length,1);
   assert.equal(observed(audit,'archive','dns')[0].source,'https://cdn.example.org/layout/face.woff2');
   assert.ok(audit.assets.some(a=>a.layout==='archive' && a.source==='https://cdn.example.org/layout/paper.png' && a.outcome==='saved'));
   assert.ok(observed(audit,'archive','embedded').some(x=>x.source.endsWith('/cover.jpg')));
@@ -81,7 +75,7 @@ test('MP4 import tries alternate sources, deduplicates bytes and preserves a lin
     requests.push(url.pathname);
     if (url.pathname==='/missing') throw new ImportError('HTTP 404',422,'http-status');
     return withBytes(url,url.pathname==='/truncated'?mp4.subarray(0,-4):mp4,'application/octet-stream');
-  },'archive',audit);
+  },audit);
   const {document}=parseHTML(snapshot.archive.html);
   assert.deepEqual(requests,['/truncated','/movie','/same-bytes','/missing']);
   assert.deepEqual(snapshot.archive.videos,[{digest,bytes:mp4.length}]);
@@ -110,14 +104,14 @@ test('MP4 limits apply separately from page assets to file size, total bytes and
   const bodies=[Buffer.alloc(limit+1),large,other,mp4];
   const audit=new ImportAudit();
   const load=async (url,kind)=>kind==='video'?withBytes(url,bodies[Number(url.pathname.slice(1))],'video/mp4'):null;
-  const snapshot=await articleSnapshots(article(bodies.map((_,i)=>'<video src="/'+i+'"></video>').join('')),page,load,'archive',audit);
+  const snapshot=await articleSnapshots(article(bodies.map((_,i)=>'<video src="/'+i+'"></video>').join('')),page,load,audit);
   assert.deepEqual(snapshot.archive.videos.map(v=>v.bytes),[limit,limit]);
   assert.equal(observed(audit,'archive','file-size-limit').length,1);
   assert.equal(observed(audit,'archive','download-byte-limit').length,1);
   let requests=0;
   const countAudit=new ImportAudit();
   const count=await articleSnapshots(article(Array.from({length:9},(_,i)=>'<video src="/clip'+i+'"></video>').join('')),page,
-    async (url,kind)=>{ if (kind!=='video') return null;requests++;return withBytes(url,mp4,'video/mp4'); },'archive',countAudit);
+    async (url,kind)=>{ if (kind!=='video') return null;requests++;return withBytes(url,mp4,'video/mp4'); },countAudit);
   assert.equal(requests,8);
   assert.equal(count.archive.videos.length,1);
   assert.equal(observed(countAudit,'archive','resource-limit').length,1);
@@ -128,8 +122,7 @@ test('reports distinguish the image count, shared request budget, byte budget an
   const signal=new AbortController();
   const fetch=async url=>withBytes(url,png,'image/png');
   const imageList=Array.from({length:82},(_,i)=>'<img src="/'+i+'.png">').join('');
-  await articleSnapshots(article(imageList),page,budgetAssets(fetch,signal.signal,audit),'both',audit);
-  assert.equal(observed(audit,'reader','reader-image-count').length,62);
+  await articleSnapshots(article(imageList),page,budgetAssets(fetch,signal.signal,audit),audit);
   assert.ok(observed(audit,'archive','resource-limit').some(x=>x.source.endsWith('/80.png')));
 
   const bytes=Buffer.alloc(5*1024*1024);
@@ -168,7 +161,7 @@ test('stylesheet fonts download in parallel within the deadline and fallback for
   const audit=new ImportAudit();
   // Serial requests would need 22 x 25 ms. The deadline only fits parallel downloads.
   const signal=AbortSignal.timeout(400);
-  const snapshot=await articleSnapshots(article(''),page,loadPublicAssets(signal,audit,read),'archive',audit);
+  const snapshot=await articleSnapshots(article(''),page,loadPublicAssets(signal,audit,read),audit);
   assert.ok(peak>1 && peak<=8,'peak concurrency '+peak);
   assert.equal(snapshot.archive.missingAssets,0);
   assert.deepEqual(audit.assets.filter(a=>a.kind==='font' && a.outcome==='missing'),[]);
@@ -191,7 +184,7 @@ test('font faces that no saved element uses are omitted without a download',asyn
     return withBytes(url,png,'image/png');
   };
   const audit=new ImportAudit();
-  const snapshot=await articleSnapshots(article('<svg><text font-family="Chart">1</text></svg>'),page,load,'archive',audit);
+  const snapshot=await articleSnapshots(article('<svg><text font-family="Chart">1</text></svg>'),page,load,audit);
   assert.deepEqual(requests.filter(p=>p.endsWith('.woff2')).sort(),['/body.woff2','/chart.woff2','/theme.woff2']);
   assert.deepEqual(observed(audit,'archive','unused-font').map(a=>a.source),[page.origin+'/main.woff2']);
   assert.equal(snapshot.archive.missingAssets,0);
@@ -200,7 +193,7 @@ test('font faces that no saved element uses are omitted without a download',asyn
   assert.equal(style.match(/@font-face/g).length,3);
 });
 
-test('the CLI writes both previews and an actionable offline report, and can fail on missing assets',async t=>{
+test('the CLI writes a preview and an actionable offline report, and can fail on missing assets',async t=>{
   const directory=await mkdtemp(join(tmpdir(),'web-comments-asset-test-'));
   t.after(()=>rm(directory,{recursive:true,force:true}));
   const source=join(directory,'capture.html');
@@ -212,11 +205,11 @@ test('the CLI writes both previews and an actionable offline report, and can fai
   assert.equal(cli(...args).status,0);
   const [row]=await readReport();
   assert.equal(row.audit.mode,'replay');
-  assert.equal(row.audit.counts.reader.missing,1);
+  assert.equal(row.audit.counts.archive.missing,3,"the figure, the navigation logo and the stylesheet");
   assert.ok(observed(row.audit,'archive','not-in-capture').some(a=>a.source===new URL('lost.png',sites[1].url).href && a.context.includes('#one')));
-  assert.equal(row.checks.length,4);
+  assert.equal(row.checks.length,2);
   assert.ok(row.checks.every(check=>check.passed));
-  for (const file of [row.page,row.archive,row.auditPage,'index.html']) assert.ok((await readFile(join(directory,file))).length>0);
+  for (const file of [row.page,row.auditPage,'index.html']) assert.ok((await readFile(join(directory,file))).length>0);
   assert.match(await readFile(join(directory,row.auditPage),'utf8'),/No matching file in the offline capture/);
   assert.equal(cli('--fail-on-missing',...args).status,1);
   assert.deepEqual((await readReport())[0].audit,row.audit);
@@ -232,7 +225,7 @@ test('the CLI writes both previews and an actionable offline report, and can fai
   const failures=await readReport();
   assert.deepEqual(failures.map(x=>x.audit.errors.source.code),['non-public-address','invalid-url']);
   assert.ok(failures.every(x=>!x.page && !x.audit.assets.length));
-  assert.match(await readFile(join(directory,failures[0].auditPage),'utf8'),/before either layout/);
+  assert.match(await readFile(join(directory,failures[0].auditPage),'utf8'),/before the saved layout/);
 });
 
 test('HAR replay distinguishes redirects, CDN query variants, HTTP errors and absent response bodies',async t=>{
@@ -261,20 +254,17 @@ test('HAR replay distinguishes redirects, CDN query variants, HTTP errors and ab
   const [row]=await read();
   assert.equal(row.audit.mode,'har');
   assert.equal(row.source,final);
-  for (const layout of ['reader','archive']) {
-    const saved=row.audit.assets.filter(a=>a.layout===layout && a.outcome==='saved').map(a=>a.source);
-    assert.ok(saved.includes(cdn+'small') && saved.includes(cdn+'large'));
-    assert.match(observed(row.audit,layout,'http-status')[0].detail,/HTTP 403/);
-    assert.equal(observed(row.audit,layout,'body-not-captured')[0].source,new URL('no-body.png',final).href);
-    assert.equal(observed(row.audit,layout,'not-in-capture')[0].source,new URL('never-requested.png',final).href);
-  }
-  assert.equal(observed(row.audit,'reader','image-conversion').length,1);
+  const saved=row.audit.assets.filter(a=>a.outcome==='saved').map(a=>a.source);
+  assert.ok(saved.includes(cdn+'small') && saved.includes(cdn+'large'));
+  assert.match(observed(row.audit,'archive','http-status')[0].detail,/HTTP 403/);
+  assert.equal(observed(row.audit,'archive','body-not-captured')[0].source,new URL('no-body.png',final).href);
+  assert.equal(observed(row.audit,'archive','not-in-capture')[0].source,new URL('never-requested.png',final).href);
   if (process.env.CHROMIUM_PATH) {
     assert.equal(run('--screenshot').status,1);
     const [render]=await read();
     assert.ok(render.renderIssues.some(i=>i.layout==='archive' && i.code==='browser-decode' && i.source.endsWith('/invalid.png')));
     assert.ok(render.hiddenImages.some(i=>i.layout==='archive' && i.source===cdn+'large' && i.detail.includes('opacity: 0')));
-    assert.equal(render.screenshots.length,2);
+    assert.equal(render.screenshots.length,1);
   }
 });
 
@@ -303,8 +293,8 @@ test('both research cases check saved article content independently when a prece
   const [failure,...rows]=await run();
   assert.equal(failure.audit.errors.source.code,'http-status');
   for (const row of rows) {
-    assert.ok(row.page && row.archive && row.auditPage);
-    assert.equal(row.checks.length,6);
+    assert.ok(row.page && row.auditPage);
+    assert.equal(row.checks.length,3);
     assert.ok(row.checks.every(check=>check.passed),JSON.stringify(row.checks));
   }
   assert.equal(rows[0].source,pasted);
@@ -312,6 +302,6 @@ test('both research cases check saved article content independently when a prece
   entries[3].response.content.text=entries[3].response.content.text.replace('biology.html','wrong.html');
   const [,lostFigure,lostLink]=await run();
   for (const [row,kind] of [[lostFigure,'image alt'],[lostLink,'link']]) {
-    assert.deepEqual(row.checks.filter(check=>!check.passed).map(({layout,kind})=>[layout,kind]),[['reader',kind],['archive',kind]]);
+    assert.deepEqual(row.checks.filter(check=>!check.passed).map(({layout,kind})=>[layout,kind]),[['archive',kind]]);
   }
 });

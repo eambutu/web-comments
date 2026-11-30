@@ -27,8 +27,8 @@ export function inlineSvg(element:Element) {
 // Inline SVG charts can hold thousands of shapes (Goodfire's scatter plots have over
 // 13000 circles) while each figure is serialized whole and limited to 480000 bytes.
 // Count that vector content separately from the document structure the importers walk.
-export const maxDocumentElements=20000;
-export const maxSvgElements=100000;
+const maxDocumentElements=20000;
+const maxSvgElements=100000;
 export function documentTooComplex(document:Document) {
   const svgContent=document.querySelectorAll('svg *').length;
   const elements=document.querySelectorAll('*').length-svgContent;
