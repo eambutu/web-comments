@@ -1,4 +1,4 @@
-export const maxArchiveBytes=12*1024*1024;
+export const maxArchiveBytes=20*1024*1024;
 export const maxVideoBytes=16*1024*1024;
 export const maxArticleVideoBytes=32*1024*1024;
 export const maxArticleVideos=8;

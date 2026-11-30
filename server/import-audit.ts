@@ -1,6 +1,7 @@
 // Local preview instrumentation. No report is allocated or stored by the Library.
 export type Layout='archive';
-export type AssetKind='image'|'style'|'font'|'video';
+// `data` is a file that a page script would read, such as a bibliography or a figure SVG.
+export type AssetKind='image'|'style'|'font'|'video'|'data';
 export type Failure={code:string;detail:string};
 export type AssetEntry={
   layout:Layout;kind:AssetKind|'media';source:string;context:string;
@@ -61,7 +62,8 @@ export function mediaSource(element:Element,base:URL) {
 }
 
 export function auditSvgReferences(audit:ImportAudit,layout:Layout,svg:Element,base:URL) {
-  for (const node of svg.querySelectorAll('image,use')) {
+  // SVG image elements are embedded like img elements. External use references are not.
+  for (const node of svg.querySelectorAll('use')) {
     const raw=node.getAttribute('href') || node.getAttribute('xlink:href');
     if (raw && !raw.startsWith('#')) audit.record(layout,'image',assetSource(raw,base),assetContext(svg)+' · '+node.localName,
       'omitted','svg-reference','Only local fragment references survive SVG sanitization.');

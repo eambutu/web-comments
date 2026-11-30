@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns/promises';
-import { request as httpRequest, type IncomingMessage } from 'node:http';
-import { request as httpsRequest } from 'node:https';
+import { Agent as HttpAgent, request as httpRequest, type IncomingMessage } from 'node:http';
+import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import ipaddr from 'ipaddr.js';
 import { maxArticleImageBytes } from './article-image';
@@ -55,6 +55,29 @@ function lookupForImport(host:string) {
   return lookup(host,{all:true,verbatim:true});
 }
 
+// Articles can request a hundred figures from one host. Reusing a connection skips a
+// TLS handshake per file. Each agent only ever connects to the one validated address in
+// its key, and idle sockets close after a few seconds.
+const agents=new Map<string,HttpAgent>();
+function pinnedAgent(url:URL,address:{address:string;family:number}) {
+  const key=url.protocol+'//'+url.hostname+'|'+address.address;
+  let agent=agents.get(key);
+  if (!agent) {
+    const options={keepAlive:true,keepAliveMsecs:1000,maxSockets:6,maxFreeSockets:6,timeout:30000};
+    agent=url.protocol==='https:'?new HttpsAgent(options):new HttpAgent(options);
+    agents.set(key,agent);
+    // Drop the agent with its last idle socket so the map stays small.
+    const idle=setInterval(()=>{
+      if (Object.keys(agent!.sockets).length || Object.keys(agent!.requests).length) return;
+      clearInterval(idle);
+      agent!.destroy();
+      if (agents.get(key)===agent) agents.delete(key);
+    },5000);
+    idle.unref();
+  }
+  return agent;
+}
+
 async function publicResponse(url:URL,signal:AbortSignal,accept:string) {
   const host=url.hostname.replace(/^\[|\]$/g,'');
   const addresses=await awaitLookup(host,signal);
@@ -66,7 +89,7 @@ async function publicResponse(url:URL,signal:AbortSignal,accept:string) {
   const request=url.protocol==='https:'?httpsRequest:httpRequest;
   return new Promise<IncomingMessage>((resolve,reject)=>{
     const query=request(url,{
-      signal,agent:false,family:address.family,
+      signal,agent:pinnedAgent(url,address),family:address.family,
       lookup:(_host,_options,callback)=>callback(null,address.address,address.family),
       headers:{
         'User-Agent':'WebComments/1.0 (public document importer)',
@@ -86,6 +109,7 @@ export async function download(
 ):Promise<Download> {
   for (let hop=0;hop<=5;hop++) {
     const response=await publicResponse(url,signal,accept);
+    let complete=false;
     try {
       const status=response.statusCode ?? 0;
       if ([301,302,303,307,308].includes(status) && response.headers.location) {
@@ -111,9 +135,11 @@ export async function download(
         if (bytes>limit) throw fileTooLarge(limit);
         chunks.push(chunk);
       }
+      complete=response.complete;
       return {url,contentType,charset:type.match(/charset\s*=\s*["']?([^;"'\s]+)/i)?.[1],body:Buffer.concat(chunks,bytes)};
     } finally {
-      response.destroy();
+      // A fully read response returns its socket to the agent. Anything else closes it.
+      if (!complete) response.destroy();
     }
   }
   throw new ImportError('The source redirected too many times.',422,'redirect-limit');
@@ -128,14 +154,21 @@ const acceptAsset:Record<AssetKind,string>={
   style:'text/css',
   font:'font/woff2,font/woff,font/ttf,font/otf,application/octet-stream;q=0.5',
   video:'video/mp4,application/mp4;q=0.9,application/octet-stream;q=0.5',
+  data:'*/*',
 };
+// Object stores often serve files without a specific type. Image bytes are checked
+// by their signature before they are embedded.
+const genericContentType=/^(?:application|binary)\/octet-stream$/;
+const maxDataBytes=1024*1024;
 
 export function assetSizeLimit(kind:AssetKind,type:string) {
   if (kind==='video') {
     if (['video/mp4','application/mp4','application/octet-stream'].includes(type)) return maxVideoBytes;
     throw new ImportError('Unsupported MP4 content type: '+(type || '(none)')+'.',422,'unsupported-content-type');
   }
-  if ((kind==='image' && !imageContentType.test(type) && type!=='image/svg+xml') || (kind==='style' && type!=='text/css') ||
+  // Script data is parsed as text and never embedded as delivered.
+  if (kind==='data') return maxDataBytes;
+  if ((kind==='image' && !imageContentType.test(type) && type!=='image/svg+xml' && !genericContentType.test(type)) || (kind==='style' && type!=='text/css') ||
       (kind==='font' && !/^(font\/|application\/(?:font|x-font|octet-stream|vnd\.ms-fontobject))/.test(type))) {
     throw new ImportError('Unsupported '+kind+' content type: '+(type || '(none)')+'.',422,'unsupported-content-type');
   }
@@ -181,7 +214,7 @@ export function budgetAssets(load:LoadAsset,signal:AbortSignal,audit?:ImportAudi
   function pool(bytes:number,count:number,detail:string) {
     return {bytes,count,detail,total:0,accounted:Promise.resolve(),cached:new Map<string,Promise<ArticleAsset|null>>()};
   }
-  const assets=pool(16*1024*1024,80,'The 16 MiB shared download budget was exhausted.');
+  const assets=pool(16*1024*1024,240,'The 16 MiB shared download budget was exhausted.');
   const videos=pool(maxArticleVideoBytes,maxArticleVideos,'The 32 MiB MP4 download budget was exhausted.');
   return async (url,kind)=>{
     const group=kind==='video'?videos:assets;

@@ -16,7 +16,17 @@
   },
   {
     "url": "https://transformer-circuits.pub/2025/attribution-graphs/methods.html",
-    "headings": ["Circuit Tracing: Revealing Computational Graphs in Language Models", "Building an Interpretable Replacement Model"],
-    "links": ["biology.html"]
+    "headings": ["Circuit Tracing: Revealing Computational Graphs in Language Models", "§ 2 Building an Interpretable Replacement Model", "References"],
+    "images": ["png/img_6ec6650ebf0523cf.png"],
+    "links": ["biology.html"],
+    "selectors": [
+      {"selector": "d-article", "min": 1},
+      {"selector": ".sn-figma-div > svg", "min": 41},
+      {"selector": "d-math .katex", "min": 190},
+      {"selector": "d-cite .citation-number", "min": 140},
+      {"selector": "d-footnote > sup", "min": 40},
+      {"selector": "d-citation-list li", "min": 100},
+      {"selector": ".cg-div [data-wc-placeholder]", "min": 3}
+    ]
   }
 ]
