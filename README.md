@@ -17,7 +17,7 @@ Web Comments lets you save a webpage or PDF, annotate a passage, and keep the di
 
 To remove a source, right-click its entry under **Your documents**, touch and hold it on a phone, or choose **Remove** beside its title. Confirm **Remove source**. Importing the same URL again brings its comments back.
 
-The library preserves readable HTML structure or a private copy of the PDF. With both layouts enabled, new HTML imports also offer **Saved layout** when the publisher’s markup, styles, fonts, and images can be bundled. Both views use the same discussion and saved passages. Open the original for video playback and interactive widgets. To add a saved layout to an older reader snapshot, import its URL again. Public import can fail when a site requires a browser login, loads the article with JavaScript, or restricts automated downloads. Use the original source link to refer back to the publisher.
+The library preserves readable HTML structure or a private copy of the PDF. With both layouts enabled, new HTML imports also offer **Saved layout** with the publisher’s markup, styles, fonts, images, and supported MP4 videos. Both views use the same discussion and saved passages. In Saved layout, press play or seek using the video’s native controls. The Library loads its private copy when you scroll near the player. Embedded players, streaming playlists, and script-driven canvas animations still need the original page. Import an older source again to capture newly supported media. Public import can fail when a site requires a browser login, loads the article with JavaScript, or restricts automated downloads.
 
 ## Try the playground
 
@@ -80,9 +80,36 @@ npm run import:preview -- --archive --screenshot --browser /path/to/chromium --f
 
 Open `dist/import-previews/index.html` for the pages, screenshots, and measurements. Choose a separate directory with `--out` to keep screenshots from earlier runs. Use `--archive` to compare the reader and saved layout for a live URL or a fixed capture. To replay offline, pass `--source captured.html --assets directory` with the original URL. Organize captured resources as `directory/hostname/path/to/file`. The older `--images directory` option also accepts a flat folder of same-site images.
 
-Run `npm run test:archive` for the browser integration test. Set `CHROMIUM_PATH` to your Chromium executable when using a system installation. It starts the built library in all three deployment modes with local account and Storage fixtures, posts a passage comment, and checks the saved view and highlight after reopening.
+Run `npm run test:archive` for the browser integration test. Set `CHROMIUM_PATH` to Chrome or a Chromium build with H.264 playback. The test starts the built library in all three deployment modes with local account and Storage fixtures, plays and seeks a saved MP4, posts a passage comment, and checks the video and highlight after reopening.
+
+To reproduce the standalone canvas experiment, save the [tested revision of Jiaxin Wen’s article](https://raw.githubusercontent.com/jiaxin-wen/jiaxin-wen.github.io/bb158fe7fc16273cd823f435b1a8f9b4e1af6da0/blog/reward-hacking-propensity.html) as `article.html` and run `npm run test:canvas -- --source article.html`. It writes a portable HTML demo and screenshot to `dist/canvas-preview/`. The test runs the original figure script in an isolated iframe, blocks network requests, and checks that the rollout count and canvas pixels change. The Library uses its own scriptless frame for articles and comments.
 
 For importer changes, keep a set of representative captures. Compare the report and screenshots for each change, and add a regression assertion when a specific structure is lost. The screenshot run checks that the browser decoded every embedded image and that each saved fragment points to a target.
+
+### Find missing article assets
+
+The default suite runs each URL through Reader and Saved layout and writes a report for every source, including any publisher that blocks the importer. It covers Jiaxin Wen’s reward-hacking article, OpenAI’s *An Alien Mind*, Goodfire’s *Neurons as an Interpretable Basis*, and the Transformer Circuits methods paper. To run just the two research papers with screenshots, use the second command.
+
+```sh
+npm run test:assets
+npm run test:assets -- --screenshot \
+  'https://www.goodfire.com/research/neurons-as-an-interpretable-basis?utm_source=chatgpt.com' \
+  'https://transformer-circuits.pub/2025/attribution-graphs/methods.html'
+```
+
+Open **Asset report** beside each source in `dist/import-previews/index.html`. Each row identifies the image, stylesheet, font, or media item by URL and figure, alt text, or CSS location. Expand **missing** for download errors, rejected formats, and size or time limits. **Omitted** includes video players in Reader and script-driven canvas in both layouts. The tool inventories assets visible in the downloaded HTML and processed CSS. A publisher script can create additional content when the original page runs.
+
+The same results appear in `report.json` for comparisons. A failed page fetch is reported once before either layout runs. Each case checks article headings. Jiaxin Wen’s case also requires Figure 2 and four archived MP4s. Goodfire’s checks the saved SwiGLU neuron diagram by its alt text, and Transformer Circuits checks the link to its companion paper. Pasted URLs with UTM tags use the same expectations as the canonical URL. With `--screenshot`, Chromium blocks publisher requests during playback, plays each saved video, seeks to its midpoint, and reports its duration and any playback errors. Use `--focus '#vid-explainer'` with Jiaxin Wen’s article for a screenshot of the player. Screenshots also report images hidden by CSS. A missing expectation, failed layout, or browser error makes the command exit nonzero. Add `--fail-on-missing` to fail on an individual missing asset. Change the [default cases](tests/import-asset-sites.json) or use `--sites your-cases.json` to supply your own expectations.
+
+To reproduce a browser visit, open Chrome DevTools **Network**, reload the page, scroll through its images, and export a HAR with response content. Replay it locally with the original URL. Query strings, redirects, response types, and HTTP status codes are preserved. The report distinguishes an HTTP error from a response body omitted by the recorder.
+
+```sh
+npm run test:assets -- --har visit.har https://openai.com/index/an-alien-mind/
+```
+
+You can also pass `--source captured.html --assets directory` with one original URL. The report marks missing local files as **not in capture**. Replays use the importer's file, count, and byte limits without imposing a live network deadline. The automated tests exercise failures with local fixtures. Live checks require network access to the publisher and its asset hosts.
+
+The **Article import assets** GitHub Actions workflow runs the live cases when their list changes. Once the workflow is on the default branch, **Run workflow** accepts a single URL or the default cases. Download the `article-import-assets` artifact and open `index.html` for the reports, pages, and screenshots from that run.
 
 ## Evaluate in-page comments
 

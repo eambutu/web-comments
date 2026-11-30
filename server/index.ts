@@ -5,7 +5,8 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import { createReviewServer } from './review';
 import { ImportError, importDocument } from './import-document';
-import { archivePolicy } from '../shared/article-archive';
+import { archivePolicy, videoPath } from '../shared/article-archive';
+import { upload } from '../shared/snapshot-storage';
 import { articleModes } from '../shared/article-mode';
 
 function env(key: string) {
@@ -105,7 +106,20 @@ app.post('/api/import', async (req,res) => {
     const result=await importDocument(input.data.url,articleMode==='both'?requested:articleMode);
     if (result.kind==='pdf') {
       res.type('application/pdf').set('X-Web-Comments-Source',result.url).send(result.body);
-    } else res.json(result);
+    } else {
+      const {videoFiles,...snapshot}=result;
+      if (videoFiles?.length) {
+        const db=createClient(supabaseUrl,publishableKey,{
+          auth:authOptions,global:{headers:{Authorization:'Bearer '+token}},
+        });
+        try {
+          for (const {video,body} of videoFiles) await upload(db,videoPath(user.id,video.digest),body,'video/mp4');
+        } catch {
+          throw new ImportError('Could not save the private video attachments. Try importing the link again.',502);
+        }
+      }
+      res.json(snapshot);
+    }
   } catch (error) {
     if (!(error instanceof ImportError)) throw error;
     res.status(error.status).json({error:error.message});

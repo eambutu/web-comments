@@ -21,7 +21,7 @@ export function ArticleView({snapshot,mode,onReady}:{
   const [root,setRoot]=useState<HTMLElement|null>(null);
   const [failed,setFailed]=useState(false);
   const ready=useCallback((node:HTMLElement|null)=>{if (node) setRoot(node);},[]);
-  const archive=snapshot.archive?.bundle;
+  const archive=snapshot.archive;
   const canSwitch=mode==='both' && !!archive && snapshot.hasReader && !!snapshot.saved && !failed;
   // Fix the first capture in a deterministic order. Later switches always use the
   // text recorded for that version, including versions created with only a bundle.

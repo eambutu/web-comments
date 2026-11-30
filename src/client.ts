@@ -1,6 +1,8 @@
 import { createClient, type AuthError, type SupabaseClient } from '@supabase/supabase-js';
 import { captureFingerprint, hash, type Capture } from './model';
 import type { ArticleMode } from '../shared/article-mode';
+import { upload } from '../shared/snapshot-storage';
+export { upload } from '../shared/snapshot-storage';
 
 declare const DEFAULT_WEB_COMMENTS_ORIGIN: string;
 export const defaultServerOrigin = DEFAULT_WEB_COMMENTS_ORIGIN;
@@ -77,13 +79,6 @@ export async function signInAccount(db:SupabaseClient,email:string,password:stri
   if (error) throw error;
   if (!data.session) throw new Error('Could not start a sign-in session.');
   return data.session;
-}
-export async function upload(db:SupabaseClient, path:string, content:Blob) {
-  const {error} = await db.storage.from('web-comments').upload(path,content,{upsert:false});
-  if (error) {
-    const existing = await db.storage.from('web-comments').exists(path);
-    if (!existing.data) throw error;
-  }
 }
 type CaptureOptions={snapshotHtml?:string|null;identity?:{contentHash:string;fingerprint:string}};
 

@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import sharp from 'sharp';
 import { articleSnapshots } from '../dist/import-document.js';
+import { inspectVideos } from '../scripts/import-audit-report.mjs';
 import { verifySourceRemoval } from './library-removal-browser.mjs';
 
 const url=new URL('https://publication.example/research/story');
@@ -17,7 +18,8 @@ const source=`<html lang="en"><head><title>Field report</title>
 <h2 id="results">Results</h2><p>The resulting measurement is <em>consistent across samples</em> in this section.</p>
 <svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><defs><path id="dot" d="M0 0 5 5"/></defs>
 <use href="#dot"/><use href="https://publication.example/external.svg#dot"/></svg>
-<figure><img src="plot.png" alt="A plot"><figcaption>Measured values</figcaption></figure></article></body></html>`;
+<figure><img src="plot.png" alt="A plot"><figcaption>Measured values</figcaption></figure>
+<figure id="clip"><video poster="plot.png"><source src="motion.mp4" type="video/mp4"></video></figure></article></body></html>`;
 const css='@import "theme.css" screen; @font-face{font-family:Fixture;src:url("../fonts/fixture.woff2")} body.publication{font-family:Fixture,serif}';
 const image=await sharp({create:{width:32,height:20,channels:3,background:'#285c50'}}).png().toBuffer();
 const assets=new Map([
@@ -25,6 +27,7 @@ const assets=new Map([
   ['/css/theme.css',{body:Buffer.from('h1{color:rgb(35,62,99)}'),contentType:'text/css'}],
   ['/fonts/fixture.woff2',{body:await readFile('node_modules/katex/dist/fonts/KaTeX_Main-Regular.woff2'),contentType:'font/woff2'}],
   ['/research/plot.png',{body:image,contentType:'image/png'}],
+  ['/research/motion.mp4',{body:await readFile(new URL('./fixtures/motion.mp4',import.meta.url)),contentType:'video/mp4'}],
 ]);
 async function verify(mode) {
   const snapshot=await articleSnapshots(source,url,async address=>{
@@ -65,8 +68,10 @@ async function verify(mode) {
       access_token:token,refresh_token:'fixture',token_type:'bearer',expires_at:exp,expires_in:3600,user,
     });
     const storage=new Map(),library=new Map(),threads=[],messages=[],outside=[],saved=[];
+    const {videoFiles=[],...snapshotResponse}=snapshot;
+    const attachments=new Map(videoFiles.map(({video,body})=>[owner+'/media/'+video.digest+'.mp4',body]));
     let row;
-    let imports=0,downloads=0;
+    let imports=0,downloads=0,videoDownloads=0;
     let deployedMode=mode;
     await page.routeWebSocket('**/realtime/v1/websocket*',()=>{});
     // Exercise the built Library and Supabase client against local API responses.
@@ -78,11 +83,18 @@ async function verify(mode) {
       if (path==='/api/import') {
         imports++;
         assert.deepEqual(req.postDataJSON(),{url:url.href,mode});
-        return json(snapshot);
+        return json(snapshotResponse);
       }
       if (path==='/auth/v1/user') return json(user);
       if (path.startsWith('/storage/v1/object/')) {
         const key=path.split('/web-comments/')[1];
+        assert.equal(req.headers().authorization,'Bearer '+token);
+        if (key.startsWith(owner+'/media/')) {
+          assert.equal(req.method(),'GET');
+          videoDownloads++;
+          const body=attachments.get(key);
+          return body?route.fulfill({contentType:'video/mp4',body}):json({message:'Object not found'},404);
+        }
         assert.match(key,new RegExp('^'+owner+'/archives/[a-f0-9]{64}\\.json$'));
         if (req.method()==='POST') {
           const form=await new Response(req.postDataBuffer(),{headers:{'content-type':req.headers()['content-type']}}).formData();
@@ -145,8 +157,17 @@ async function verify(mode) {
     const framed=page.frameLocator('iframe[title="Saved article layout"]');
     const switcher=page.getByRole('group',{name:'Article view'});
     const reader=page.locator('.reader-content');
+    async function verifyPlayback() {
+      const videos=await inspectVideos(framed.locator('body'));
+      assert.equal(videos.length,1,'one video should be visible');
+      assert.ok(videos[0].duration>1);
+      assert.equal(videos[0].played,true,videos[0].error);
+      assert.equal(videos[0].seeked,true,videos[0].error);
+      assert.match(await framed.locator('video').getAttribute('src'),/^blob:/);
+    }
     if (mode==='both') {
       assert.equal(await page.getByRole('button',{name:'Reader',exact:true}).getAttribute('aria-pressed'),'true');
+      assert.equal(videoDownloads,0);
       await page.getByRole('button',{name:'Saved layout',exact:true}).click();
     } else assert.equal(await switcher.count(),0);
     const heading=framed.getByRole('heading',{name:'Field report'});
@@ -162,6 +183,7 @@ async function verify(mode) {
           fonts:[...doc.fonts].filter(font=>font.family==='Fixture' && font.status==='loaded').length};
       });
       assert.deepEqual(offline,{scripts:0,title:'Field report',loaded:32,glyphs:['#dot'],fonts:1});
+      await verifyPlayback();
       await framed.getByRole('link',{name:'link to the results'}).click();
       assert.equal(await heading.evaluate(node=>node.ownerDocument.location.hash),'#results');
       assert.equal(await reader.count(),0);
@@ -174,7 +196,8 @@ async function verify(mode) {
     });
     await comment.click();
     await page.getByLabel('New comment').fill('Checked in the saved layout.');
-    await page.getByRole('button',{name:'Post comment'}).click();
+    await Promise.all([page.waitForResponse(res=>res.url()===origin+'/rest/v1/rpc/wc_add_message'),
+      page.getByRole('button',{name:'Post comment'}).click()]);
     await page.getByText('Checked in the saved layout.').waitFor();
     const anchor=threads[0].anchor;
     assert.equal(saved[0].document_text.includes('Publisher navigation only'),mode==='archive');
@@ -189,6 +212,8 @@ async function verify(mode) {
       assert.equal(await locator.evaluate(node=>[...node.ownerDocument.defaultView.CSS.highlights.get('web-comments')][0].toString()),passage);
     }
     await checkHighlight(mode==='reader'?reader:heading);
+    if (mode==='reader') assert.equal(videoDownloads,0);
+    else { await verifyPlayback();assert.equal(videoDownloads,2); }
     if (mode!=='both') {
       assert.equal(await switcher.count(),0);
       assert.equal(await reader.count(),mode==='reader'?1:0);
@@ -218,6 +243,20 @@ async function verify(mode) {
     await checkHighlight(heading);
     assert.equal(await reader.count(),0);
     assert.equal(await switcher.count(),0);
+    // A missing or corrupt attachment leaves the rest of the saved page and its threads usable.
+    const [mediaPath,body]=[...attachments][0];
+    const corrupt=Buffer.from(body);
+    corrupt[corrupt.length-1]^=1;
+    for (const bytes of [corrupt,null]) {
+      if (bytes) attachments.set(mediaPath,bytes);
+      else attachments.delete(mediaPath);
+      await page.reload();
+      await framed.locator('#clip').scrollIntoViewIfNeeded();
+      const original=framed.getByRole('link',{name:'Open video on original page'});
+      await original.waitFor();
+      assert.equal(await original.getAttribute('href'),url.href+'#clip');
+      await checkHighlight(heading);
+    }
     deployedMode='both';
     // A mismatched or missing archive leaves the reader and pinned version usable.
     const [key,original]=[...storage][0];

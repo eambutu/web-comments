@@ -4,14 +4,25 @@ import { request as httpsRequest } from 'node:https';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import ipaddr from 'ipaddr.js';
 import { maxArticleImageBytes } from './article-image';
+import { maxArticleVideoBytes, maxArticleVideos, maxVideoBytes } from '../shared/article-archive';
+import type { AssetKind, Failure, ImportAudit } from './import-audit';
 
-export type AssetKind='image'|'style'|'font';
+export type { AssetKind } from './import-audit';
 export type ArticleAsset={body:Buffer;url:URL;contentType:string};
 export type LoadAsset=(url:URL,kind:AssetKind)=>Promise<ArticleAsset|null>;
 const imageContentType=/^image\/(?:avif|gif|jpeg|png|webp)$/i;
 
 export class ImportError extends Error {
-  constructor(message:string,readonly status=422) { super(message); }
+  constructor(message:string,readonly status=422,readonly reason='conversion') { super(message); }
+}
+
+export function describeFailure(error:unknown,signal?:AbortSignal):Failure {
+  if (error instanceof ImportError) return {code:error.reason,detail:error.message};
+  if (signal?.aborted) return {code:'timeout',detail:'The import download deadline expired.'};
+  const cause=error as NodeJS.ErrnoException|undefined;
+  const code=cause?.code;
+  return {code:['ENOTFOUND','EAI_AGAIN'].includes(code ?? '')?'dns':'request-failed',
+    detail:[code,cause?.message || 'The request failed.'].filter(Boolean).join(' · ')};
 }
 
 export function importUrl(value:string) {
@@ -21,7 +32,7 @@ export function importUrl(value:string) {
     url.hash='';
     return url;
   } catch {
-    throw new ImportError('Enter a public http:// or https:// article or PDF link.',400);
+    throw new ImportError('Enter a public http:// or https:// article or PDF link.',400,'invalid-url');
   }
 }
 
@@ -48,7 +59,7 @@ async function publicResponse(url:URL,signal:AbortSignal,accept:string) {
   const host=url.hostname.replace(/^\[|\]$/g,'');
   const addresses=await awaitLookup(host,signal);
   if (!addresses.length || addresses.some(record=>!isPublicAddress(record.address))) {
-    throw new ImportError('This address is unavailable for public imports.',400);
+    throw new ImportError('This address is unavailable for public imports.',400,'non-public-address');
   }
   // Pin the validated address for this connection, including on redirects.
   const address=addresses.find(record=>record.family===4) ?? addresses[0];
@@ -81,7 +92,7 @@ export async function download(
         url=importUrl(new URL(response.headers.location,url).href);
         continue;
       }
-      if (status!==200) throw new ImportError('The source did not provide a public document (HTTP '+status+').');
+      if (status!==200) throw new ImportError('The source did not provide a public document (HTTP '+status+').',422,'http-status');
       const type=response.headers['content-type'] ?? '';
       const contentType=type.toLowerCase().split(';')[0].trim();
       const limit=maxSize(contentType);
@@ -89,15 +100,15 @@ export async function download(
       const decoder=encoding==='gzip'?createGunzip():
         encoding==='br'?createBrotliDecompress():
         encoding==='deflate'?createInflate():null;
-      if (!decoder && encoding!=='identity') throw new ImportError('This source uses an unsupported compression format.');
-      if (Number(response.headers['content-length'])>limit) throw new ImportError('This document is too large to import.',413);
+      if (!decoder && encoding!=='identity') throw new ImportError('This source uses an unsupported compression format.',422,'unsupported-encoding');
+      if (Number(response.headers['content-length'])>limit) throw fileTooLarge(limit);
       if (decoder) response.on('error',error=>decoder.destroy(error));
       const stream=decoder?response.pipe(decoder):response;
       const chunks:Buffer[]=[];
       let bytes=0;
       for await (const chunk of stream) {
         bytes+=chunk.length;
-        if (bytes>limit) throw new ImportError('This document is too large to import.',413);
+        if (bytes>limit) throw fileTooLarge(limit);
         chunks.push(chunk);
       }
       return {url,contentType,charset:type.match(/charset\s*=\s*["']?([^;"'\s]+)/i)?.[1],body:Buffer.concat(chunks,bytes)};
@@ -105,41 +116,72 @@ export async function download(
       response.destroy();
     }
   }
-  throw new ImportError('The source redirected too many times.');
+  throw new ImportError('The source redirected too many times.',422,'redirect-limit');
+}
+
+export function fileTooLarge(limit:number) {
+  return new ImportError('This document is too large to import (limit '+limit+' bytes).',413,'file-size-limit');
 }
 
 const acceptAsset:Record<AssetKind,string>={
   image:'image/avif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml',
   style:'text/css',
   font:'font/woff2,font/woff,font/ttf,font/otf,application/octet-stream;q=0.5',
+  video:'video/mp4,application/mp4;q=0.9,application/octet-stream;q=0.5',
 };
 
-export function loadPublicAssets(signal:AbortSignal):LoadAsset {
-  let total=0;
-  let accounted=Promise.resolve();
-  const cached=new Map<string,Promise<ArticleAsset|null>>();
+export function assetSizeLimit(kind:AssetKind,type:string) {
+  if (kind==='video') {
+    if (['video/mp4','application/mp4','application/octet-stream'].includes(type)) return maxVideoBytes;
+    throw new ImportError('Unsupported MP4 content type: '+(type || '(none)')+'.',422,'unsupported-content-type');
+  }
+  if ((kind==='image' && !imageContentType.test(type) && type!=='image/svg+xml') || (kind==='style' && type!=='text/css') ||
+      (kind==='font' && !/^(font\/|application\/(?:font|x-font|octet-stream|vnd\.ms-fontobject))/.test(type))) {
+    throw new ImportError('Unsupported '+kind+' content type: '+(type || '(none)')+'.',422,'unsupported-content-type');
+  }
+  return kind==='image'?maxArticleImageBytes:kind==='style'?512000:1024*1024;
+}
+
+export function loadPublicAssets(signal:AbortSignal,audit?:ImportAudit,read=download,videoSignal=()=>signal):LoadAsset {
+  return budgetAssets(async (url,kind)=>read(importUrl(url.href),kind==='video'?videoSignal():signal,acceptAsset[kind],
+    type=>assetSizeLimit(kind,type)),signal,audit,videoSignal);
+}
+
+export function budgetAssets(load:LoadAsset,signal:AbortSignal,audit?:ImportAudit,videoSignal=()=>signal):LoadAsset {
+  function pool(bytes:number,count:number,detail:string) {
+    return {bytes,count,detail,total:0,accounted:Promise.resolve(),cached:new Map<string,Promise<ArticleAsset|null>>()};
+  }
+  const assets=pool(16*1024*1024,80,'The 16 MiB shared download budget was exhausted.');
+  const videos=pool(maxArticleVideoBytes,maxArticleVideos,'The 32 MiB MP4 download budget was exhausted.');
   return async (url,kind)=>{
+    const group=kind==='video'?videos:assets;
+    const deadline=kind==='video'?videoSignal():signal;
     const key=kind+' '+url.href;
-    let item=cached.get(key);
-    if (!item && cached.size<80 && total<16*1024*1024 && !signal.aborted) {
-      const pending=download(importUrl(url.href),signal,acceptAsset[kind],type=>{
-        if ((kind==='image' && !imageContentType.test(type) && type!=='image/svg+xml') || (kind==='style' && type!=='text/css') ||
-            (kind==='font' && !/^(font\/|application\/(?:font|x-font|octet-stream|vnd\.ms-fontobject))/.test(type))) {
-          throw new ImportError('Unsupported article asset.');
-        }
-        return kind==='image'?maxArticleImageBytes:kind==='style'?512000:1024*1024;
-      }).catch(()=>null);
+    let item=group.cached.get(key);
+    if (!item) {
+      const budget={code:'download-byte-limit',detail:group.detail};
+      if (deadline.aborted || group.cached.size>=group.count || group.total>=group.bytes) {
+        audit?.downloadFailed(kind,url,deadline.aborted?describeFailure(deadline.reason,deadline):
+          group.cached.size>=group.count?{code:'resource-limit',detail:'The import reached '+group.count+' distinct requests in this budget.'}:budget);
+        return null;
+      }
+      const pending=load(url,kind).catch(error=>{
+        audit?.downloadFailed(kind,url,describeFailure(error,deadline));
+        return null;
+      });
       // Downloads run concurrently. Assign the budget in request order so slow
       // figures have the same priority across repeated captures.
-      item=accounted.then(async ()=>{
+      item=group.accounted.then(async ()=>{
         const asset=await pending;
         if (!asset) return null;
-        total+=asset.body.length;
-        return total<=16*1024*1024?asset:null;
+        group.total+=asset.body.length;
+        if (group.total<=group.bytes) return asset;
+        audit?.downloadFailed(kind,url,budget);
+        return null;
       });
-      accounted=item.then(()=>{});
-      cached.set(key,item);
+      group.accounted=item.then(()=>{});
+      group.cached.set(key,item);
     }
-    return await item ?? null;
+    return item;
   };
 }

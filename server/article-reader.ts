@@ -4,7 +4,8 @@ import { articleTags } from '../shared/article-html';
 import { articleLayout } from './article-layout';
 import { articleImageData } from './reader-image';
 import { inlineSvg } from './article-image';
-import { ImportError } from './public-document';
+import { describeFailure, ImportError } from './public-document';
+import { assetContext, assetSource, auditSvgReferences, mediaSource, type Failure, type ImportAudit } from './import-audit';
 
 const maxSnapshotBytes=750000;
 const htmlTags=new Set(articleTags);
@@ -17,7 +18,7 @@ const escape=(plain:string)=>plain.replace(/[&<>"']/g,char=>({
 }[char] ?? char));
 
 type LoadImage=(url:URL)=>Promise<Buffer|null>;
-type ImageAsset={source:URL|Buffer;alt:string;attributes:string;fallback:string};
+type ImageAsset={source:URL|Buffer;alt:string;attributes:string;fallback:string;element:Element};
 
 function publicLink(value:string|null,url:URL) {
   if (!value?.trim()) return null;
@@ -45,7 +46,38 @@ function structuralAttributes(element:Element,tag:string) {
     (tag==='details' && element.hasAttribute('open')?' open':'');
 }
 
-export async function cleanArticle(source:string,url:URL,loadImage?:LoadImage) {
+// Readability may return a cloned subtree. Match references by occurrence in that case.
+function auditReaderSelection(audit:ImportAudit,doc:Document,main:Element,navigation:string,base:URL) {
+  const selector='img,svg,video,audio,iframe,frame,canvas,object,embed';
+  const ref=(el:Element)=>el.localName==='svg'?'inline SVG':
+    el.localName==='img'?assetSource(el.getAttribute('data-src') || el.getAttribute('data-original') || el.getAttribute('src') ||
+      (el.getAttribute('data-srcset') || el.getAttribute('srcset'))?.split(',')[0].trim().split(/\s+/)[0],base):mediaSource(el,base);
+  const excluded=navigation+','+omitTags;
+  const counts=new Map<string,number>();
+  const key=(el:Element)=>[el.localName,ref(el),el.id,el.getAttribute('alt')].join('|');
+  if (main.ownerDocument!==doc) {
+    for (const el of main.querySelectorAll(selector)) {
+      if (!el.closest(excluded)) counts.set(key(el),(counts.get(key(el)) ?? 0)+1);
+    }
+  }
+  for (const el of doc.querySelectorAll(selector)) {
+    if (main.ownerDocument===doc) {
+      if (main.contains(el) && !el.closest(excluded)) continue;
+    } else {
+      const id=key(el);
+      const count=counts.get(id) ?? 0;
+      if (count) { counts.set(id,count-1);continue; }
+    }
+    audit.record('reader',embeds.has(el.localName)?'media':'image',ref(el),assetContext(el),'omitted',
+      'reader-selection','Outside the visible article content selected by Reader.');
+  }
+  for (const link of doc.querySelectorAll('link[rel~="stylesheet" i]')) {
+    audit.record('reader','style',assetSource(link.getAttribute('href'),base),'link[rel=stylesheet]','omitted',
+      'reader-styling','Reader uses Library styles and does not fetch publisher stylesheets or their fonts.');
+  }
+}
+
+export async function cleanArticle(source:string,url:URL,loadImage?:LoadImage,audit?:ImportAudit) {
   const html=source.replaceAll('\u0000','');
   const {document}=parseHTML(html);
   // A few static publishers omit the surrounding HTML document.
@@ -75,6 +107,7 @@ export async function cleanArticle(source:string,url:URL,loadImage?:LoadImage) {
     ? parseHTML('<!doctype html><html><body>'+reader.content+'</body></html>').document.body
     : structured ?? parsed.body;
   const navigation=main===parsed.body ? 'nav, footer, aside, [role="navigation"], [role="banner"]' : 'nav, [role="navigation"]';
+  if (audit) auditReaderSelection(audit,parsed,main,navigation,base);
   main.querySelectorAll(navigation).forEach(node=>node.remove());
   const layout=articleLayout(parsed,main);
   const targets=new Map<string,string>();
@@ -92,15 +125,20 @@ export async function cleanArticle(source:string,url:URL,loadImage?:LoadImage) {
   const pieces:(string|ImageAsset)[]=[];
   const issues=new Set<string>();
   let imageCount=0;
-  function addImage(input:URL|Buffer|null,alt:string,attributes:string) {
+  function addImage(input:URL|Buffer|null,alt:string,attributes:string,element:Element,raw:string|null) {
     const fallback=alt?'<em'+attributes+'>'+escape(alt)+'</em>':attributes?'<span'+attributes+'></span>':'';
     if (!input || imageCount>=maxArticleImages) {
+      const svg=element.localName==='svg';
+      audit?.record('reader','image',svg?'inline SVG':assetSource(raw,base),assetContext(element),'missing',
+        !input?(svg?'svg-size-limit':'no-image-source'):'reader-image-count',
+        !input?(svg?'The static SVG exceeded 480000 bytes.':'No supported HTTP(S) image source in the Reader image attributes.'):
+          'Reader reached its 20-image limit.');
       pieces.push(fallback);
       issues.add('Some images could not be saved.');
       return;
     }
     imageCount++;
-    pieces.push({source:input,alt,attributes,fallback});
+    pieces.push({source:input,alt,attributes,fallback,element});
   }
   function serialize(node:Node,depth:number) {
     if (depth>80) { issues.add('Some deeply nested content could not be captured.');return; }
@@ -115,17 +153,22 @@ export async function cleanArticle(source:string,url:URL,loadImage?:LoadImage) {
     const attributes=(id?' id="'+id+'"':'')+(classes?' class="'+classes+'"':'');
     if (tag==='img') {
       const srcset=element.getAttribute('data-srcset') ?? element.getAttribute('srcset');
-      const src=[element.getAttribute('data-src'),element.getAttribute('data-original'),element.getAttribute('src'),
-        srcset?.split(',')[0]?.trim().split(/\s+/)[0] ?? null].map(value=>publicLink(value,base)).find(Boolean);
-      addImage(src ?? null,element.getAttribute('alt')?.trim().slice(0,500) ?? '',attributes);
+      const candidates=[element.getAttribute('data-src'),element.getAttribute('data-original'),element.getAttribute('src'),
+        srcset?.split(',')[0]?.trim().split(/\s+/)[0] ?? null];
+      const src=candidates.map(value=>publicLink(value,base)).find(Boolean);
+      addImage(src ?? null,element.getAttribute('alt')?.trim().slice(0,500) ?? '',attributes,element,
+        src?.href ?? candidates.find(Boolean) ?? element.closest('picture')?.querySelector('source')?.getAttribute('srcset') ?? null);
       return;
     }
     if (tag==='svg') {
+      if (audit) auditSvgReferences(audit,'reader',element,base);
       const alt=element.getAttribute('aria-label') ?? element.querySelector('title')?.textContent ?? '';
-      addImage(inlineSvg(element),alt.trim().slice(0,500),attributes);
+      addImage(inlineSvg(element),alt.trim().slice(0,500),attributes,element,null);
       return;
     }
     if (embeds.has(tag)) {
+      audit?.record('reader','media',mediaSource(element,base),assetContext(element),'omitted','interactive-media',
+        'Reader replaces the '+tag+' with a link to the original page.');
       issues.add('Embedded media can be opened on the original page.');
       const figure=element.closest('figure[id]');
       const link=new URL(url);
@@ -163,7 +206,7 @@ export async function cleanArticle(source:string,url:URL,loadImage?:LoadImage) {
 
   const assets=pieces.filter((piece):piece is ImageAsset=>typeof piece!=='string');
   const images=new Map<ImageAsset,string>();
-  const fetched=new Map<string,Promise<string|null>>();
+  const fetched=new Map<string,Promise<string|Failure|null>>();
   // Keep conversion bounded while applying the byte budget in document order.
   for (let index=0;index<assets.length;index+=3) {
     const batch=assets.slice(index,index+3);
@@ -172,19 +215,27 @@ export async function cleanArticle(source:string,url:URL,loadImage?:LoadImage) {
       if (!loadImage) return null;
       let pending=fetched.get(source.href);
       if (!pending) {
-        pending=loadImage(source).then(bytes=>bytes?articleImageData(bytes):null).catch(()=>null);
+        pending=loadImage(source).then(bytes=>bytes?articleImageData(bytes):null).catch(error=>describeFailure(error));
         fetched.set(source.href,pending);
       }
       return pending;
     }));
     for (const [i,asset] of batch.entries()) {
       const data=encoded[i];
-      const markup=data?'<img'+asset.attributes+' src="'+data+'" alt="'+escape(asset.alt)+'">':'';
+      const markup=typeof data==='string'?'<img'+asset.attributes+' src="'+data+'" alt="'+escape(asset.alt)+'">':'';
       const cost=Buffer.byteLength(markup)-Buffer.byteLength(asset.fallback);
       if (markup && cost<=remaining) {
         images.set(asset,markup);
         remaining-=cost;
-      } else issues.add('Some images could not be saved.');
+        audit?.record('reader','image',asset.source instanceof URL?asset.source.href:'inline SVG',
+          assetContext(asset.element),'saved','embedded','Converted to an embedded WebP.');
+      } else {
+        issues.add('Some images could not be saved.');
+        const failure=typeof data==='string'?{code:'reader-snapshot-bytes',detail:'The image would exceed the 750000-byte Reader snapshot limit.'}:
+          data ?? {code:'unavailable',detail:'The asset loader returned no image.'};
+        audit?.record('reader','image',asset.source instanceof URL?asset.source.href:'inline SVG',
+          assetContext(asset.element),'missing',failure.code,failure.detail);
+      }
     }
   }
   return {
