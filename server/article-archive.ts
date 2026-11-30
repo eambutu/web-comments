@@ -3,7 +3,7 @@ import postcss, { type AtRule, type Declaration } from 'postcss';
 import valueParser from 'postcss-value-parser';
 import { maxArchiveBytes, type ArticleArchive } from '../shared/article-archive';
 import { plainArticleHtml } from '../shared/article-mode';
-import { inlineSvg, rasterMime } from './article-image';
+import { documentTooComplex, inlineSvg, rasterMime } from './article-image';
 import { describeFailure, type AssetKind, type LoadAsset, type ArticleAsset } from './public-document';
 import { assetContext, assetSource, auditSvgReferences, mediaSource, type ImportAudit } from './import-audit';
 import { captureVideos, prefetchVideos, prepareVideos } from './archive-video';
@@ -39,7 +39,8 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
   if (document.documentElement?.localName!=='html') {
     document=parseHTML('<html><head></head><body>'+source+'</body></html>').document;
   }
-  if (document.querySelectorAll('*').length>20000) return failed('element-limit','The source exceeded 20000 elements.');
+  const complexity=documentTooComplex(document);
+  if (complexity) return failed('element-limit',complexity);
   const title=(document.querySelector('h1')?.textContent?.trim() || document.title?.trim() || address.hostname).slice(0,350);
   const omittedMedia=!!document.querySelector('audio,canvas,iframe,frame,object,embed');
   const base=webUrl(document.querySelector('base[href]')?.getAttribute('href') ?? null,address) ?? address;

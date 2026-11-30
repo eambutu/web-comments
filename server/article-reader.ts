@@ -3,7 +3,7 @@ import { parseHTML } from 'linkedom';
 import { articleTags } from '../shared/article-html';
 import { articleLayout } from './article-layout';
 import { articleImageData } from './reader-image';
-import { inlineSvg } from './article-image';
+import { documentTooComplex, inlineSvg, maxDocumentElements, maxSvgElements } from './article-image';
 import { availableParallelism } from 'node:os';
 import { describeFailure, ImportError, limitJobs } from './public-document';
 import { assetContext, assetSource, auditSvgReferences, mediaSource, type Failure, type ImportAudit } from './import-audit';
@@ -84,7 +84,7 @@ export async function cleanArticle(source:string,url:URL,loadImage?:LoadImage,au
   // A few static publishers omit the surrounding HTML document.
   const parsed=document.documentElement?.tagName==='HTML'?document:
     parseHTML('<!doctype html><html><head></head><body>'+html+'</body></html>').document;
-  if (!parsed.body || parsed.querySelectorAll('*').length>20000) {
+  if (!parsed.body || documentTooComplex(parsed)) {
     throw new ImportError('This page is too complex to import.');
   }
 
@@ -99,7 +99,7 @@ export async function cleanArticle(source:string,url:URL,loadImage?:LoadImage,au
   let reader:ReturnType<Readability['parse']>=null;
   if (!structured) {
     try {
-      reader=new Readability(parsed.cloneNode(true) as Document,{maxElemsToParse:20000,keepClasses:true}).parse();
+      reader=new Readability(parsed.cloneNode(true) as Document,{maxElemsToParse:maxDocumentElements+maxSvgElements,keepClasses:true}).parse();
     } catch {
       // Keep a readable fallback for documents that Readability cannot classify.
     }

@@ -113,3 +113,20 @@ test('archive-only imports and comparison imports survive a failed Reader conver
   assert.ok(Buffer.byteLength(archive.html)<750000);
   assert.match(archive.html,/^<!--web-comments:saved-layout-text:1--><pre>/);
 });
+
+test('inline SVG charts count separately from the 20000-element document limit',async () => {
+  // Reduced from Goodfire's "Neurons as an Interpretable Basis": about 13700 HTML elements
+  // and 18500 SVG shapes, including one scatter plot with over 13000 circles.
+  const url=new URL('https://www.goodfire.com/research/neurons-as-an-interpretable-basis');
+  const scatter=n=>'<svg viewBox="0 0 100 100" aria-label="Neuron activations">'+
+    Array.from({length:n},(_,i)=>'<circle cx="'+(i%100)+'" cy="'+(i%97)+'" r="0.4"/>').join('')+'</svg>';
+  const page=(paragraphs,circles)=>'<html><body><article><h1>Neurons as an Interpretable Basis</h1>'+
+    '<p>'+'<span>word</span> '.repeat(paragraphs)+'</p>'+('<figure>'+scatter(circles/2)+'</figure>').repeat(2)+'</article></body></html>';
+  const load=async()=>null;
+  const result=await articleSnapshots(page(13000,18500),url,load,'both');
+  assert.equal(result.title,'Neurons as an Interpretable Basis');
+  assert.ok(result.archive,'the Saved layout keeps the chart page');
+  assert.equal(result.html.match(/<img [^>]*alt="Neuron activations"/g)?.length,2,'both charts become Reader images');
+  await assert.rejects(articleSnapshots(page(20500,0),url,load,'reader'),/too complex/);
+  await assert.rejects(articleSnapshots(page(10,100_500),url,load,'reader'),/too complex/);
+});
