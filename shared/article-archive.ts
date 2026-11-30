@@ -8,18 +8,39 @@ export type ArchiveVideo={digest:string;bytes:number};
 export type ReadArchiveVideo=(video:ArchiveVideo)=>Promise<Blob>;
 export const videoPath=(owner:string,digest:string)=>owner+'/media/'+digest+'.mp4';
 
+// A figure drawn by the publisher's inline script. Saved layout runs the script
+// in a separate sandboxed frame without network access or the library's origin.
+export type ArchiveFigure={markup:string;css:string;script:string;htmlClass:string;bodyClass:string};
+export const maxArchiveFigures=4;
+export const maxFigureScript=256*1024;
+export const maxFigureMarkup=256*1024;
+export const maxFigureCss=3*1024*1024;
+export const figurePolicy="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'";
+
 export type ArticleArchive = {
   version:1;
   html:string;
   missingAssets:number;
   videos?:ArchiveVideo[];
+  figures?:ArchiveFigure[];
 };
+
+function isArchiveFigures(value:unknown) {
+  return Array.isArray(value) && value.length<=maxArchiveFigures && value.every(figure=>
+    figure && typeof figure==='object' &&
+    typeof figure.markup==='string' && figure.markup.length<=maxFigureMarkup &&
+    typeof figure.css==='string' && figure.css.length<=maxFigureCss &&
+    typeof figure.script==='string' && figure.script.length>0 && figure.script.length<=maxFigureScript &&
+    typeof figure.htmlClass==='string' && figure.htmlClass.length<=1024 &&
+    typeof figure.bodyClass==='string' && figure.bodyClass.length<=1024);
+}
 
 export function isArticleArchive(value:unknown):value is ArticleArchive {
   if (!value || typeof value!=='object') return false;
   const archive=value as Partial<ArticleArchive>;
   if (archive.version!==1 || typeof archive.html!=='string' || archive.html.length>maxArchiveBytes ||
       typeof archive.missingAssets!=='number' || !Number.isSafeInteger(archive.missingAssets) || archive.missingAssets<0) return false;
+  if (archive.figures!==undefined && !isArchiveFigures(archive.figures)) return false;
   if (archive.videos===undefined) return true;
   if (!Array.isArray(archive.videos) || archive.videos.length>maxArticleVideos) return false;
   let total=0;

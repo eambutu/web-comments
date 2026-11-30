@@ -7,7 +7,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import { createReviewServer } from './review';
 import { ImportAudit, ImportError, importDocument } from './import-document';
-import { archivePolicy, videoPath } from '../shared/article-archive';
+import { archivePolicy, figurePolicy, videoPath } from '../shared/article-archive';
 import { upload } from '../shared/snapshot-storage';
 import { articleModes } from '../shared/article-mode';
 
@@ -158,6 +158,26 @@ app.get('/archive-frame',(_req,res)=>{
   res.set('Content-Security-Policy',archivePolicy+"; sandbox allow-same-origin; frame-ancestors 'self'");
   res.set('Referrer-Policy','no-referrer');
   res.type('html').send('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
+});
+// Script-drawn figures from saved layouts run here: an opaque origin with no network
+// access. The library posts one figure's markup, CSS and script after the frame loads.
+const figureFrame='<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;overflow:hidden;background:transparent}'+
+  '[data-wc-ancestor]{margin:0!important;padding:0!important;border:0!important;max-width:none!important;width:auto!important;'+
+  'display:block!important;position:static!important}[data-wc-host]{margin:0!important}</style></head><body><script>'+
+  'addEventListener("message",function start(event){'+
+  'if(event.source!==parent||!event.data||typeof event.data.script!=="string")return;removeEventListener("message",start);'+
+  'var d=event.data;document.documentElement.className=d.htmlClass;document.body.className=d.bodyClass;'+
+  'var style=document.createElement("style");style.textContent=d.css;document.head.prepend(style);'+
+  'document.body.innerHTML=d.markup;'+
+  'var report=function(){parent.postMessage({wcFigure:d.token,height:Math.ceil(document.body.getBoundingClientRect().height)},"*")};'+
+  'new ResizeObserver(report).observe(document.body);'+
+  'var script=document.createElement("script");script.textContent=d.script;document.body.appendChild(script);report();'+
+  '});</script></body></html>';
+app.get('/figure-frame',(_req,res)=>{
+  res.set('Content-Security-Policy',figurePolicy+"; sandbox allow-scripts; frame-ancestors 'self'");
+  res.set('Referrer-Policy','no-referrer');
+  res.set('Cache-Control','public, max-age=3600');
+  res.type('html').send(figureFrame);
 });
 app.get('/downloads/chrome-extension.zip', (_req,res) => {
   res.download(fileURLToPath(new URL('./web/chrome-extension.zip',import.meta.url)),'web-comments-chrome-extension.zip');
