@@ -10,8 +10,9 @@ export const videoPath=(owner:string,digest:string)=>owner+'/media/'+digest+'.mp
 
 // A figure drawn by the publisher's inline script. Saved layout runs the script
 // in a separate sandboxed frame without network access or the library's origin.
-export type ArchiveFigure={markup:string;css:string;script:string;htmlClass:string;bodyClass:string};
-export const maxArchiveFigures=4;
+// cssFrom names an earlier figure whose css this one shares.
+export type ArchiveFigure={markup:string;css:string;cssFrom?:number;script:string;htmlClass:string;bodyClass:string};
+export const maxArchiveFigures=12;
 export const maxFigureScript=256*1024;
 export const maxFigureMarkup=256*1024;
 export const maxFigureCss=3*1024*1024;
@@ -26,8 +27,10 @@ export type ArticleArchive = {
 };
 
 function isArchiveFigures(value:unknown) {
-  return Array.isArray(value) && value.length<=maxArchiveFigures && value.every(figure=>
+  return Array.isArray(value) && value.length<=maxArchiveFigures && value.every((figure,index)=>
     figure && typeof figure==='object' &&
+    (figure.cssFrom===undefined || Number.isSafeInteger(figure.cssFrom) && figure.cssFrom>=0 && figure.cssFrom<index &&
+      value[figure.cssFrom].cssFrom===undefined) &&
     typeof figure.markup==='string' && figure.markup.length<=maxFigureMarkup &&
     typeof figure.css==='string' && figure.css.length<=maxFigureCss &&
     typeof figure.script==='string' && figure.script.length>0 && figure.script.length<=maxFigureScript &&

@@ -28,5 +28,10 @@
       {"selector": "d-citation-list li", "min": 100},
       {"selector": ".cg-div [data-wc-placeholder]", "min": 3}
     ]
+  },
+  {
+    "url": "https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key",
+    "headings": ["Plato’s Key"],
+    "scriptFigures": ["mx", "cx", "fig6", "ss"]
   }
 ]
