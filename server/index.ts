@@ -4,7 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { createReviewServer } from './review';
-import { ImportError, importDocument } from './import-document';
+import { ImportAudit, ImportError, importDocument } from './import-document';
 import { archivePolicy, videoPath } from '../shared/article-archive';
 import { upload } from '../shared/snapshot-storage';
 import { articleModes } from '../shared/article-mode';
@@ -100,10 +100,16 @@ app.post('/api/import', async (req,res) => {
     return;
   }
   activeImports.add(user.id);
+  // One log line per import names each asset that was not saved and why. It holds
+  // only public asset URLs and failure codes, never the account or document text.
+  const audit=new ImportAudit();
+  const started=Date.now();
+  let outcome='error';
   try {
     // Older clients requested the second representation with archive:true.
     const requested=input.data.mode ?? (input.data.archive?'both':'reader');
-    const result=await importDocument(input.data.url,articleMode==='both'?requested:articleMode);
+    const result=await importDocument(input.data.url,articleMode==='both'?requested:articleMode,audit);
+    outcome=result.kind;
     if (result.kind==='pdf') {
       res.type('application/pdf').set('X-Web-Comments-Source',result.url).send(result.body);
     } else {
@@ -122,11 +128,21 @@ app.post('/api/import', async (req,res) => {
     }
   } catch (error) {
     if (!(error instanceof ImportError)) throw error;
+    outcome=error.reason;
     res.status(error.status).json({error:error.message});
   } finally {
     activeImports.delete(user.id);
+    logImport(input.data.url,outcome,Date.now()-started,audit);
   }
 });
+function logImport(url:string,outcome:string,ms:number,audit:ImportAudit) {
+  let source='(invalid URL)';
+  try { const parsed=new URL(url);source=parsed.origin+parsed.pathname; } catch {}
+  const missing=audit.assets.filter(asset=>asset.outcome==='missing')
+    .map(({layout,kind,code,source,detail})=>({layout,kind,code,source,detail:detail.slice(0,160)}));
+  const saved=audit.assets.filter(asset=>asset.outcome==='saved').length;
+  console.log('import '+JSON.stringify({source,outcome,ms,saved,missing:missing.slice(0,40),missingCount:missing.length,errors:audit.errors}));
+}
 app.use('/assets', express.static(fileURLToPath(new URL('./web/assets/',import.meta.url))));
 app.get('/archive-frame',(_req,res)=>{
   res.set('Content-Security-Policy',archivePolicy+"; sandbox allow-same-origin; frame-ancestors 'self'");
