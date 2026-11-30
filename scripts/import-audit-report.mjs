@@ -40,6 +40,10 @@ export function checkSite(site,layout,doc,assets) {
     }),
     ...(layout==='archive'?site.scriptFigures ?? []:[]).map(id=>({layout,kind:'script figure',expected:'#'+id,
       passed:assets.some(a=>a.layout===layout && a.code==='script-figure' && a.context==='#'+id)})),
+    // Script-rendered structure, such as numbered citations or inlined figure SVGs.
+    ...(site.selectors ?? []).map(({selector,min})=>({
+      layout,kind:'selector',expected:selector+' × '+min,passed:doc.querySelectorAll(selector).length>=min,
+    })),
     ...(layout==='archive'?site.videos ?? []:[]).map(video=>{
       const expected=new URL(video,site.url).href;
       return {layout,kind:'video',expected,passed:videos.has(expected)};

@@ -50,7 +50,7 @@ async function localAsset(url,kind,source) {
     bytes=await readFile(join(resolve(values.images),basename(url.pathname))).catch(()=>null);
   }
   if (!bytes) return null;
-  const contentType=kind==='video'?(extension==='.mp4'?'video/mp4':'application/octet-stream'):kind==='style'?'text/css':kind==='font'?'font/'+extension.slice(1):
+  const contentType=kind==='video'?(extension==='.mp4'?'video/mp4':'application/octet-stream'):kind==='data'?'application/octet-stream':kind==='style'?'text/css':kind==='font'?'font/'+extension.slice(1):
     extension==='.svg'?'image/svg+xml':extension==='.jpg'?'image/jpeg':'image/'+extension.slice(1);
   return {body:bytes,url,contentType};
 }

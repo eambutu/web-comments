@@ -8,6 +8,10 @@ import { describeFailure, type AssetKind, type LoadAsset, type ArticleAsset } fr
 import { assetContext, assetSource, auditSvgReferences, mediaSource, type ImportAudit } from './import-audit';
 import { captureVideos, prefetchVideos, prepareVideos } from './archive-video';
 import { canvasPlaceholder, finishFigures, isDrawnElement, prepareFigures, slotFigures } from './archive-figures';
+import { isDistill, renderDistill } from './archive-distill';
+import { isCircuits, renderCircuits } from './archive-circuits';
+
+const maxRequests=240;
 
 function webUrl(value:string|null,base:URL) {
   if (!value?.trim()) return null;
@@ -53,14 +57,14 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
     url.hash='';
     const key=kind+' '+url.href;
     let pending=resources.get(key);
-    if (!pending && resources.size<80) {
+    if (!pending && resources.size<maxRequests) {
       pending=load(url,kind).catch(error=>{
         audit?.downloadFailed(kind,url,describeFailure(error));
         return null;
       });
       resources.set(key,pending);
     } else if (!pending) {
-      audit?.downloadFailed(kind,url,{code:'resource-limit',detail:'Saved layout reached 80 distinct asset requests.'});
+      audit?.downloadFailed(kind,url,{code:'resource-limit',detail:'Saved layout reached '+maxRequests+' distinct asset requests.'});
     }
     return {url,pending:pending ?? Promise.resolve(null)};
   }
@@ -201,7 +205,7 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
       if (staticSvg) { bytes=staticSvg;mime='image/svg+xml'; }
     }
     const size=4*Math.ceil(bytes.length/3);
-    if (!mime || encodedBytes+size>maxArchiveBytes-source.length) {
+    if (!mime || encodedBytes+size>maxArchiveBytes-markupBytes) {
       deferMissing(deferred,url.href);
       deferRecord(deferred,'archive',kind,url.href,context,'missing',mime?'archive-bytes':'unsupported-bytes',
         mime?'Embedding this asset would exceed the 12 MiB archive budget.':'The bytes did not match a supported static '+kind+' (SVG limit 480000 bytes).');
@@ -297,6 +301,21 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
     return root.toString().replaceAll('<','\\3c ');
   }
 
+  // Pages whose layout and figures come from their own scripts: render what those
+  // scripts would have added, while the script elements are still present.
+  for (const [applies,render] of [[isDistill,renderDistill],[isCircuits,renderCircuits]] as const) {
+    if (!applies(document)) continue;
+    const result=await render(document,base,(url,kind)=>request(url,kind).pending);
+    for (const {url,what} of result.missing) {
+      missing.add(url);
+      audit?.record('archive','data',url,what,'missing','unavailable','The page script would have loaded this file.');
+    }
+  }
+  const rendered=documentTooComplex(document);
+  if (rendered) return failed('element-limit',rendered);
+  // Rendered figures and lists count toward the archive like the source markup.
+  const markupBytes=Math.max(source.length,document.documentElement.outerHTML.length);
+
   const stripped='script,noscript,iframe,frame,frameset,object,embed,portal,base,meta,template,foreignObject,animate,animateMotion,animateTransform,set,form,input,select,textarea,button';
   // Capture script-drawn canvas figures before their scripts are removed.
   const scriptFigures=prepareFigures(document);
@@ -362,6 +381,10 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
       else audit?.record('archive','image','(no URL)',assetContext(element),'missing','no-image-source','The image had no supported source attribute.');
     } else if (element.localName==='video' && element.hasAttribute('poster')) {
       images.set(element,element.getAttribute('poster')!);
+    } else if (element.localName==='image' && element.closest('svg')) {
+      // Figures exported from design tools fill shapes with raster images.
+      const raw=element.getAttribute('href') ?? element.getAttribute('xlink:href');
+      if (raw && !raw.startsWith('#')) images.set(element,raw);
     } else if (audit && element.localName==='svg') {
       audit.record('archive','image','inline SVG',assetContext(element),'saved','inline-svg','Kept vector markup for frame sanitization.');
       auditSvgReferences(audit,'archive',element,base);
@@ -428,8 +451,9 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
     }));
     // Apply the byte budget in DOM order even when downloads finish out of order.
     for (const [image,raw] of batch) {
-      const attribute=image.localName==='video'?'poster':'src';
-      const data=await dataUrl(raw,base,'image',audit?assetContext(image):'',attribute==='src');
+      const attribute=image.localName==='video'?'poster':image.localName==='image'?'href':'src';
+      const data=await dataUrl(raw,base,'image',audit?assetContext(image):'',image.localName==='img');
+      image.removeAttribute('xlink:href');
       image.removeAttribute('loading');
       if (data) image.setAttribute(attribute,data);
       else image.removeAttribute(attribute);

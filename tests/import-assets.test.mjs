@@ -159,9 +159,9 @@ test('reports distinguish the image count, shared request budget, byte budget an
   const audit=new ImportAudit();
   const signal=new AbortController();
   const fetch=async url=>withBytes(url,png,'image/png');
-  const imageList=Array.from({length:82},(_,i)=>'<img src="/'+i+'.png">').join('');
+  const imageList=Array.from({length:242},(_,i)=>'<img src="/'+i+'.png">').join('');
   await articleSnapshots(article(imageList),page,budgetAssets(fetch,signal.signal,audit),audit);
-  assert.ok(observed(audit,'archive','resource-limit').some(x=>x.source.endsWith('/80.png')));
+  assert.ok(observed(audit,'archive','resource-limit').some(x=>x.source.endsWith('/240.png')));
 
   const bytes=Buffer.alloc(5*1024*1024);
   const load=budgetAssets(async url=>withBytes(url,bytes,'image/png'),signal.signal,audit);
@@ -310,7 +310,12 @@ test('both research cases check saved article content independently when a prece
   const directory=await mkdtemp(join(tmpdir(),'web-comments-research-cases-'));
   t.after(()=>rm(directory,{recursive:true,force:true}));
   const goodfire=sites.find(site=>new URL(site.url).hostname==='www.goodfire.com');
-  const circuits=sites.find(site=>new URL(site.url).hostname==='transformer-circuits.pub');
+  // The reduced pages carry two headings and one figure or link each. Script-rendered
+  // structure is covered by the Distill fixture.
+  const live=sites.find(site=>new URL(site.url).hostname==='transformer-circuits.pub');
+  const circuits={url:live.url,headings:live.headings.slice(0,2),links:live.links};
+  const casesFile=join(directory,'cases.json');
+  await writeFile(casesFile,JSON.stringify([goodfire,circuits]));
   const pasted=goodfire.url+'?utm_source=chatgpt.com';
   const blocked=sites[1].url;
   const image=new URL('/_astro/swiglu-neuron.fixture.webp',goodfire.url).href;
@@ -324,7 +329,7 @@ test('both research cases check saved article content independently when a prece
   const har=join(directory,'research.har');
   const run=async()=>{
     await writeFile(har,JSON.stringify({log:{entries}}));
-    const result=spawnSync(process.execPath,['scripts/import-preview.mjs','--audit','--har',har,'--out',directory,blocked,pasted,circuits.url],{encoding:'utf8'});
+    const result=spawnSync(process.execPath,['scripts/import-preview.mjs','--audit','--sites',casesFile,'--har',har,'--out',directory,blocked,pasted,circuits.url],{encoding:'utf8'});
     assert.equal(result.status,1,'the blocked URL must still fail');
     return JSON.parse(await readFile(join(directory,'report.json'),'utf8'));
   };
@@ -342,4 +347,57 @@ test('both research cases check saved article content independently when a prece
   for (const [row,kind] of [[lostFigure,'image alt'],[lostLink,'link']]) {
     assert.deepEqual(row.checks.filter(check=>!check.passed).map(({layout,kind})=>[layout,kind]),[['archive',kind]]);
   }
+});
+
+test('Distill articles keep the template layout, math, numbered citations, footnotes and script-loaded figures',async()=>{
+  const { distillUrl,distillSource,distillLoader }=await import('./fixtures/distill.mjs');
+  const requests=[];
+  const audit=new ImportAudit();
+  const snapshot=await articleSnapshots(distillSource,distillUrl,budgetAssets(distillLoader(readFile,requests),new AbortController().signal,audit),audit);
+  assert.deepEqual(audit.errors,{});
+  assert.equal(snapshot.archive.missingAssets,0,JSON.stringify(audit.assets.filter(a=>a.outcome==='missing')));
+  const {document}=parseHTML(snapshot.archive.html);
+  // The template's CSS precedes the publisher's sheets, so the publisher still wins ties.
+  const styles=Array.from(document.querySelectorAll('style'),style=>style.textContent);
+  const template=styles.findIndex(css=>css.includes('grid-template-columns'));
+  assert.ok(template>=0 && template<styles.findIndex(css=>css.includes('rgb(20, 30, 40)')));
+  assert.ok(!styles[template].includes('IE 10+'));
+  assert.ok(styles.some(css=>css.includes('KaTeX_Main') && css.includes('data:font/woff2')));
+  assert.equal(document.querySelector('script'),null);
+  assert.ok(document.querySelectorAll('d-math .katex').length===2 && document.querySelector('d-math[block] .katex-display'));
+  assert.deepEqual(Array.from(document.querySelectorAll('d-article p > d-cite .citation-number'),n=>n.textContent),['[1, 2]','[2]']);
+  assert.match(document.querySelector('d-cite d-hover-box[hidden]').textContent,/Zoom In: An Introduction to Circuits.*C\. Olah, N\. Cammarata, L\. Schubert\./s);
+  const footnote=document.querySelector('d-footnote#d-footnote-1');
+  assert.equal(footnote.querySelector('sup').textContent.trim(),'1');
+  assert.match(footnote.querySelector('d-hover-box .footnote-container').textContent,/Footnote text citing \[1\]/);
+  assert.match(document.querySelector('d-footnote-list li#d-footnote-1-listing').textContent,/Footnote text/);
+  const references=Array.from(document.querySelectorAll('d-citation-list li'));
+  assert.deepEqual(references.map(li=>li.id),['olah2020zoom','elhage2022toy']);
+  assert.match(references[1].textContent,/Toy Models of Superposition.*Elhage, N\., Hume, T\. and Kaiser, L\., 2022\. Transformer Circuits Thread\./s);
+  // Site figures: SVGs inlined with numbered captions and embedded images.
+  const overview=document.querySelector('d-title .sn-figma-div svg');
+  assert.ok(overview?.querySelector('#overview-svg circle'));
+  const metrics=document.querySelector('d-article .sn-figma-div svg');
+  assert.equal(metrics.querySelector('tspan tspan').textContent,'Figure 1');
+  assert.match(metrics.querySelector('image').getAttribute('href'),/^data:image\/png;base64,/);
+  assert.equal(metrics.querySelector('image').hasAttribute('xlink:href'),false);
+  assert.ok(audit.assets.some(a=>a.outcome==='saved' && a.source.endsWith('/png/metrics.png')));
+  assert.equal(observed(audit,'archive','svg-reference').length,0);
+  assert.match(document.querySelector('.cg-div [data-wc-placeholder] a').getAttribute('href'),/^https:\/\/circuits\.example\/2025\/graphs\/methods\.html/);
+  // Section counters in headings, the contents and § cross-references.
+  assert.deepEqual(Array.from(document.querySelectorAll('d-article h2, d-article h3'),h=>h.textContent.replace(/\s+/g,' ').trim()),
+    ['§ 1 Introduction','§ 2 Method','§ 2.1 Detail']);
+  assert.equal(document.querySelector('.toc a[href="#method"]').textContent.replace(/\s+/g,' '),'§ 2 Method');
+  assert.equal(document.querySelector('d-article p a[href="#method"]').textContent.replace(/\s+/g,' '),'§ 2 Method');
+  assert.equal(document.querySelector('d-appendix h3').textContent.replace(/\s+/g,' ').trim(),'§ A Acknowledgments');
+  assert.ok(snapshot.html.includes('Olah, C.') && !snapshot.html.includes('C. Olah'),'hover boxes stay out of the text fallback');
+
+  // Without the template file, the article still saves and reports what was missing.
+  const partial=new ImportAudit();
+  const without=distillLoader(readFile);
+  const fallback=await articleSnapshots(distillSource,distillUrl,budgetAssets(async (url,kind)=>
+    url.pathname.endsWith('.js')?null:without(url,kind),new AbortController().signal,partial),partial);
+  assert.equal(fallback.archive.missingAssets,1);
+  assert.equal(observed(partial,'archive','unavailable').find(a=>a.kind==='data').context,'Distill template');
+  assert.ok(parseHTML(fallback.archive.html).document.querySelector('d-cite .citation-number'));
 });

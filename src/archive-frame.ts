@@ -9,11 +9,19 @@ export function mountArchive(frame:HTMLIFrameElement,archive:ArticleArchive,read
     throw Error('The saved layout frame is unavailable.');
   }
   const purifier=createDOMPurify(doc.defaultView);
+  // Publishers style their own elements, such as Distill's d-article or a bare <modal>.
+  // Scripts never run in this frame, so an unknown element is inert markup.
+  purifier.addHook('uponSanitizeElement',(node,event)=>{
+    if (node.nodeType===1 && (node as Element).namespaceURI==='http://www.w3.org/1999/xhtml' && /^[a-z][a-z0-9]*(?:-[a-z0-9._-]+)*$/.test(event.tagName) &&
+        node instanceof doc.defaultView!.HTMLUnknownElement) event.allowedTags[event.tagName]=true;
+  });
   purifier.addHook('uponSanitizeAttribute',(node,event)=>{
     if (event.attrName==='src') {
       event.keepAttr=node.localName==='img' && /^data:image\/(?:jpeg|png|gif|webp|avif|svg\+xml);base64,/i.test(event.attrValue);
     } else if (event.attrName==='poster') {
       event.keepAttr=node.localName==='video' && /^data:image\/(?:jpeg|png|gif|webp|avif|svg\+xml);base64,/i.test(event.attrValue);
+    } else if (node.localName==='image' && (event.attrName==='href' || event.attrName==='xlink:href')) {
+      event.keepAttr=/^data:image\/(?:jpeg|png|gif|webp|avif|svg\+xml);base64,/i.test(event.attrValue);
     } else if (node.localName==='use' && (event.attrName==='href' || event.attrName==='xlink:href')) {
       event.keepAttr=/^#[\w:.-]{1,255}$/.test(event.attrValue);
     } else if (event.attrName==='xlink:href') {
@@ -31,6 +39,7 @@ export function mountArchive(frame:HTMLIFrameElement,archive:ArticleArchive,read
   const html=purifier.sanitize(archive.html,{
     WHOLE_DOCUMENT:true,RETURN_DOM:true,
     ADD_TAGS:['use'],
+    CUSTOM_ELEMENT_HANDLING:{tagNameCheck:/^[a-z][a-z0-9]*-[a-z0-9._-]*$/,attributeNameCheck:/^(?!on)[a-z][a-z0-9_.:-]*$/,allowCustomizedBuiltInElements:false},
     FORBID_TAGS:['script','noscript','iframe','frame','frameset','object','embed','base','meta','link',
       'form','input','textarea','select','button','audio','source','track','template','foreignobject',
       'animate','animatemotion','animatetransform','set'],
@@ -38,7 +47,7 @@ export function mountArchive(frame:HTMLIFrameElement,archive:ArticleArchive,read
   });
   // Plot generators keep glyphs and markers in defs and draw them with local use elements.
   for (const svg of html.querySelectorAll('svg')) {
-    const shapes=new Set(Array.from(svg.querySelectorAll('path[id],rect[id],circle[id],ellipse[id],line[id],polyline[id],polygon[id],g[id],symbol[id]'),
+    const shapes=new Set(Array.from(svg.querySelectorAll('path[id],rect[id],circle[id],ellipse[id],line[id],polyline[id],polygon[id],g[id],symbol[id],image[id]'),
       shape=>shape.id));
     for (const use of svg.querySelectorAll('use')) {
       const ref=use.getAttribute('href') ?? use.getAttribute('xlink:href');

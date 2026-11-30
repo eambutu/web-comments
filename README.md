@@ -84,6 +84,8 @@ Run `npm run test:archive` for the browser integration test. Set `CHROMIUM_PATH`
 
 Run `npm run test:figures` to check a script-drawn canvas figure in the saved layout. Pass `-- --archive bundle.json --screenshot figure.png --selector '#figure-id'` to check a saved bundle.
 
+Run `npm run test:distill` to open a reduced Transformer Circuits article in the saved layout. It checks the Distill template grid, KaTeX, numbered citations and footnotes, figure SVGs with embedded images, and that citation boxes open on hover. Pass `-- --screenshot distill.png` to save one.
+
 To reproduce the standalone canvas experiment, save the [tested revision of Jiaxin Wen’s article](https://raw.githubusercontent.com/jiaxin-wen/jiaxin-wen.github.io/bb158fe7fc16273cd823f435b1a8f9b4e1af6da0/blog/reward-hacking-propensity.html) as `article.html` and run `npm run test:canvas -- --source article.html`. It writes a portable HTML demo and screenshot to `dist/canvas-preview/`. The test runs the original figure script in an isolated iframe, blocks network requests, and checks that the rollout count and canvas pixels change. The Library uses its own scriptless frame for articles and comments.
 
 For importer changes, keep a set of representative captures. Compare the report and screenshots for each change, and add a regression assertion when a specific structure is lost. The screenshot run checks that the browser decoded every embedded image and that every saved MP4 plays.
