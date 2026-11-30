@@ -1,9 +1,5 @@
-export const articleModes=['both','reader','archive'] as const;
-export type ArticleMode=typeof articleModes[number];
-export type ArticleLayout=Exclude<ArticleMode,'both'>;
-
-// Old versions of the library can render this as ordinary HTML. The prefix lets
-// newer versions distinguish a saved text fallback from the Reader conversion.
+// The library stores this text in the HTML column beside the saved layout. The
+// prefix distinguishes it from markup saved by the retired Reader conversion.
 export const plainArticlePrefix='<!--web-comments:saved-layout-text:1-->';
 export const escapeArticleText=(text:string)=>text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 

@@ -26,7 +26,7 @@ if(n===3){try{fetch('https://publication.example/beacon').catch(function(){});}c
 <p>Text after the figure.</p></article></body></html>`;
 
 const archive=values.archive?JSON.parse(await readFile(values.archive,'utf8')):
-  (await articleSnapshots(source,url,async()=>null,'archive')).archive;
+  (await articleSnapshots(source,url,async()=>null)).archive;
 assert.ok(archive.figures?.length,'the saved layout should carry a script figure');
 
 const socket=createServer();
@@ -36,7 +36,7 @@ const port=socket.address().port;
 await new Promise(resolve=>socket.close(resolve));
 const origin='http://127.0.0.1:'+port;
 const service=spawn(process.execPath,['dist/server.js'],{stdio:['ignore','pipe','pipe'],
-  env:{...process.env,ARTICLE_LAYOUT_MODE:'archive',PORT:String(port),PUBLIC_ORIGIN:origin,SUPABASE_URL:origin,SUPABASE_PUBLISHABLE_KEY:'local-fixture'}});
+  env:{...process.env,PORT:String(port),PUBLIC_ORIGIN:origin,SUPABASE_URL:origin,SUPABASE_PUBLISHABLE_KEY:'local-fixture'}});
 let browser;
 try {
   await Promise.race([once(service.stdout,'data'),once(service,'exit').then(()=>{throw Error('Local service exited during startup');})]);

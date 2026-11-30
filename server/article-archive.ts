@@ -2,7 +2,7 @@ import { parseHTML } from 'linkedom';
 import postcss, { type AtRule, type Declaration } from 'postcss';
 import valueParser from 'postcss-value-parser';
 import { maxArchiveBytes, type ArticleArchive } from '../shared/article-archive';
-import { plainArticleHtml } from '../shared/article-mode';
+import { plainArticleHtml } from '../shared/article-text';
 import { documentTooComplex, inlineSvg, rasterMime } from './article-image';
 import { describeFailure, type AssetKind, type LoadAsset, type ArticleAsset } from './public-document';
 import { assetContext, assetSource, auditSvgReferences, mediaSource, type ImportAudit } from './import-audit';
@@ -29,9 +29,7 @@ function fontMime(bytes:Buffer) {
 
 // Preserve the publisher's DOM and CSS. The archive frame enforces its own CSP and
 // sanitizes this representation again, including when it comes from private Storage.
-// wantTextFallback may be pending while the Reader runs concurrently. The text is
-// then captured speculatively and kept only if the Reader did not produce a snapshot.
-export async function bundleArticle(source:string,address:URL,load:LoadAsset,wantTextFallback:boolean|Promise<boolean>,audit?:ImportAudit) {
+export async function bundleArticle(source:string,address:URL,load:LoadAsset,audit?:ImportAudit) {
   function failed(code:string,detail:string) {
     if (audit) audit.errors.archive={code,detail};
     return null;
@@ -336,18 +334,13 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     audit.record('archive','media','inline script','#'+host.id,'saved','script-figure','Replays the publisher script in a sandboxed frame without network access.');
   }
   const players=prepareVideos(document,base,address);
-  let textFallback:string|null=null;
-  let emptyLayout=false;
-  if (wantTextFallback) {
-    // Capture plain text before inlining binary assets. Historical clients can
-    // open this as HTML when this is the document's only saved representation.
-    const body=document.body.cloneNode(true) as HTMLElement;
-    body.querySelectorAll('style,svg,template,[hidden]').forEach(node=>node.remove());
-    const text=body.innerText.trim();
-    emptyLayout=!text && !body.querySelector('img,video');
-    if (emptyLayout && wantTextFallback===true) return failed('empty-layout','No article text, image or video remained.');
-    textFallback=plainArticleHtml(text);
-  }
+  // Capture plain text before inlining binary assets. The library stores it in the
+  // HTML column and shows it if the saved layout cannot be displayed.
+  const body=document.body.cloneNode(true) as HTMLElement;
+  body.querySelectorAll('style,svg,template,[hidden]').forEach(node=>node.remove());
+  const text=body.innerText.trim();
+  if (!text && !body.querySelector('img,video')) return failed('empty-layout','No article text, image or video remained.');
+  const textFallback=plainArticleHtml(text);
   const loadVideo=prefetchVideos(players,load);
   const images=new Map<Element,string>();
   for (const element of document.querySelectorAll('*')) {
@@ -472,10 +465,6 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     }
   }
   const videoFiles=await captureVideos(players,loadVideo,missing,audit);
-  if (wantTextFallback instanceof Promise) {
-    if (!await wantTextFallback) textFallback=null;
-    else if (emptyLayout) return failed('empty-layout','No article text, image or video remained.');
-  }
   const savedFigures=scriptFigures.length?finishFigures(scriptFigures,Array.from(document.querySelectorAll('style'),style=>style.textContent ?? '')):[];
   const html='<!doctype html>'+document.documentElement.outerHTML;
   if (Buffer.byteLength(html)>maxArchiveBytes) return failed('archive-bytes','The final saved layout exceeded 12 MiB.');

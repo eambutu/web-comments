@@ -1,5 +1,5 @@
 // Local preview instrumentation. No report is allocated or stored by the Library.
-export type Layout='reader'|'archive';
+export type Layout='archive';
 export type AssetKind='image'|'style'|'font'|'video';
 export type Failure={code:string;detail:string};
 export type AssetEntry={

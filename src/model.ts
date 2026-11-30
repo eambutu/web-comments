@@ -41,7 +41,7 @@ export function locate(text:string, anchor:HTMLAnchor) {
 }
 
 // A layout can introduce a different run of whitespace between the same words.
-// Store offsets in the canonical reader text, even for selections made in the archive.
+// Store offsets in the text pinned to the version, even when the visible layout differs.
 export function alignHtmlAnchor(text:string,anchor:HTMLAnchor):HTMLAnchor|null {
   if (!anchor.exact.trim()) return null;
   let start=locate(text,anchor);

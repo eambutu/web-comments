@@ -8,7 +8,6 @@ import { DocumentPanel, type DocumentView } from './document-panel';
 import { ArticleView } from './article-view';
 import { fetchSnapshot, listLibrary, loadSnapshot, removeLibraryEntry, saveLibrarySnapshot, type Entry, type Snapshot } from './library-data';
 import { LibrarySource, RemoveSourceDialog } from './library-source';
-import type { ArticleMode } from '../shared/article-mode';
 import { SidePanel } from './side-panel';
 import './content.css';
 import './styles.css';
@@ -44,7 +43,7 @@ function LibraryApp() {
     {status && <p className="library-account-error status" role="alert">{status}</p>}
     {db && config && session!==undefined
       ? session
-        ? <Workspace key={session.user.id} db={db} owner={session.user.id} origin={config.origin} mode={config.articleMode ?? 'reader'}/>
+        ? <Workspace key={session.user.id} db={db} owner={session.user.id} origin={config.origin}/>
         : <main className="library-welcome">
           <div>
             <h2>Save a page to read and annotate later.</h2>
@@ -58,7 +57,7 @@ function LibraryApp() {
 
 type OpenDocument = {key:string;snapshot:Snapshot;entry?:Entry};
 
-function Workspace({db,owner,origin,mode}:{db:SupabaseClient;owner:string;origin:string;mode:ArticleMode}) {
+function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:string}) {
   const [entries,setEntries]=useState<Entry[]>([]);
   const [url,setUrl]=useState('');
   const [open,setOpen]=useState<OpenDocument|null>(null);
@@ -81,7 +80,7 @@ function Workspace({db,owner,origin,mode}:{db:SupabaseClient;owner:string;origin
     setStatus('');
     setBusy('Opening document…');
     try {
-      const snapshot=await loadSnapshot(db,entry.id,mode);
+      const snapshot=await loadSnapshot(db,entry.id);
       if (current!==operation.current) return;
       setView(null);
       setOpen({key:crypto.randomUUID(),snapshot,entry});
@@ -136,7 +135,7 @@ function Workspace({db,owner,origin,mode}:{db:SupabaseClient;owner:string;origin
     const current=++operation.current;
     setBusy('Importing document…');setStatus('');
     try {
-      const snapshot=await fetchSnapshot(db,url.trim(),mode);
+      const snapshot=await fetchSnapshot(db,url.trim());
       if (current!==operation.current) return;
       setBusy('Saving snapshot…');
       setView(null);
@@ -216,7 +215,7 @@ function Workspace({db,owner,origin,mode}:{db:SupabaseClient;owner:string;origin
             <a href={open.snapshot.source} target="_blank" rel="noopener noreferrer">Open original</a>
           </header>
           {open.snapshot.kind==='html'
-            ? <ArticleView key={open.key} snapshot={open.snapshot} mode={mode} onReady={setView}/>
+            ? <ArticleView key={open.key} snapshot={open.snapshot} onReady={setView}/>
             : <PdfSnapshotView key={open.key} snapshot={open.snapshot} onReady={setView} onFailure={error=>{
               setStatus(error);setBusy('');
             }}/> }

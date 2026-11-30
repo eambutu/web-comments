@@ -11,13 +11,13 @@ Web Comments lets you save a webpage or PDF, annotate a passage, and keep the di
 ## Save a document and start a thread
 
 1. Open the library and sign in with your Web Comments email and password. For a new account, enter the six-digit code from your confirmation email on the signup page.
-2. Paste a public article or direct PDF URL into **Import a link** and click **Import**. Your saved documents appear on the left. For a new article, choose **Reader** or **Saved layout** above the document. The library remembers your choice in this browser. PDFs open with selectable text when the PDF contains a text layer.
+2. Paste a public article or direct PDF URL into **Import a link** and click **Import**. Your saved documents appear on the left. Articles open in their saved layout. PDFs open with selectable text when the PDF contains a text layer.
 3. Select a passage in the middle and click **Comment on selection** on the right. Write a comment and click **Post comment**. Click a thread’s quotation to jump to its passage. Use **Reply** to continue the discussion or **Resolve** to close the thread.
 4. Use **Copy link** for the saved Web Comments page or **Copy ID** for its identifier. Both actions save the displayed document version. Page links and IDs require access to the account’s data.
 
 To remove a source, right-click its entry under **Your documents**, touch and hold it on a phone, or choose **Remove** beside its title. Confirm **Remove source**. Importing the same URL again brings its comments back.
 
-The library preserves readable HTML structure or a private copy of the PDF. With both layouts enabled, new HTML imports also offer **Saved layout** with the publisher’s markup, styles, fonts, images, and supported MP4 videos. Both views use the same discussion and saved passages. In Saved layout, press play or seek using the video’s native controls. The Library loads its private copy when you scroll near the player. A figure that the publisher draws on a canvas with an inline script plays in Saved layout: the library runs only that figure's script in a separate sandboxed frame with no network access, laid over the figure. Other canvases show a placeholder that links to the original. Embedded players and streaming playlists still need the original page. Import an older source again to capture newly supported media. Public import can fail when a site requires a browser login, loads the article with JavaScript, or restricts automated downloads.
+The library saves a private copy of each article’s layout, with the publisher’s markup, styles, fonts, images, and supported MP4 videos, or a private copy of the PDF. If the layout cannot be shown, the library shows the article’s saved text, and comments stay attached. Press play or seek using the video’s native controls. The Library loads its private copy when you scroll near the player. A figure that the publisher draws on a canvas with an inline script plays in the saved layout: the library runs only that figure's script in a separate sandboxed frame with no network access, laid over the figure. Other canvases show a placeholder that links to the original. Embedded players and streaming playlists still need the original page. Import an older source again to capture newly supported media. Public import can fail when a site requires a browser login, loads the article with JavaScript, or restricts automated downloads.
 
 ## Try the playground
 
@@ -71,26 +71,26 @@ npm test
 
 ## Preview article imports locally
 
-Generate standalone reader pages and a report using the Library's importer, browser sanitizer, and reader styles. The preview command needs no account or database.
+Generate standalone saved-layout pages and a report using the Library's importer and saved frame. The preview command needs no account or database.
 
 ```sh
 npm run import:preview -- https://example.org/article https://example.org/another
-npm run import:preview -- --archive --screenshot --browser /path/to/chromium --focus 'figure:has(img)' https://example.org/article
+npm run import:preview -- --screenshot --browser /path/to/chromium --focus 'figure:has(img)' https://example.org/article
 ```
 
-Open `dist/import-previews/index.html` for the pages, screenshots, and measurements. Choose a separate directory with `--out` to keep screenshots from earlier runs. Use `--archive` to compare the reader and saved layout for a live URL or a fixed capture. To replay offline, pass `--source captured.html --assets directory` with the original URL. Organize captured resources as `directory/hostname/path/to/file`. The older `--images directory` option also accepts a flat folder of same-site images.
+Open `dist/import-previews/index.html` for the pages, screenshots, and measurements. Choose a separate directory with `--out` to keep screenshots from earlier runs. To replay a fixed capture offline, pass `--source captured.html --assets directory` with the original URL. Organize captured resources as `directory/hostname/path/to/file`. The older `--images directory` option also accepts a flat folder of same-site images.
 
-Run `npm run test:archive` for the browser integration test. Set `CHROMIUM_PATH` to Chrome or a Chromium build with H.264 playback. The test starts the built library in all three deployment modes with local account and Storage fixtures, plays and seeks a saved MP4, posts a passage comment, and checks the video and highlight after reopening.
+Run `npm run test:archive` for the browser integration test. Set `CHROMIUM_PATH` to Chrome or a Chromium build with H.264 playback. The test starts the built library with local account and Storage fixtures, plays and seeks a saved MP4, posts a passage comment, and checks the video and highlight after reopening. It also opens a version saved by the retired Reader and checks that its comments still highlight in the saved layout.
 
 Run `npm run test:figures` to check a script-drawn canvas figure in the saved layout. Pass `-- --archive bundle.json --screenshot figure.png --selector '#figure-id'` to check a saved bundle.
 
 To reproduce the standalone canvas experiment, save the [tested revision of Jiaxin Wen’s article](https://raw.githubusercontent.com/jiaxin-wen/jiaxin-wen.github.io/bb158fe7fc16273cd823f435b1a8f9b4e1af6da0/blog/reward-hacking-propensity.html) as `article.html` and run `npm run test:canvas -- --source article.html`. It writes a portable HTML demo and screenshot to `dist/canvas-preview/`. The test runs the original figure script in an isolated iframe, blocks network requests, and checks that the rollout count and canvas pixels change. The Library uses its own scriptless frame for articles and comments.
 
-For importer changes, keep a set of representative captures. Compare the report and screenshots for each change, and add a regression assertion when a specific structure is lost. The screenshot run checks that the browser decoded every embedded image and that each saved fragment points to a target.
+For importer changes, keep a set of representative captures. Compare the report and screenshots for each change, and add a regression assertion when a specific structure is lost. The screenshot run checks that the browser decoded every embedded image and that every saved MP4 plays.
 
 ### Find missing article assets
 
-The default suite runs each URL through Reader and Saved layout and writes a report for every source, including any publisher that blocks the importer. It covers Jiaxin Wen’s reward-hacking article, OpenAI’s *An Alien Mind*, Goodfire’s *Neurons as an Interpretable Basis*, and the Transformer Circuits methods paper. To run just the two research papers with screenshots, use the second command.
+The default suite saves each URL’s layout and writes a report for every source, including any publisher that blocks the importer. It covers Jiaxin Wen’s reward-hacking article, OpenAI’s *An Alien Mind*, Goodfire’s *Neurons as an Interpretable Basis*, and the Transformer Circuits methods paper. To run just the two research papers with screenshots, use the second command.
 
 ```sh
 npm run test:assets
@@ -99,7 +99,7 @@ npm run test:assets -- --screenshot \
   'https://transformer-circuits.pub/2025/attribution-graphs/methods.html'
 ```
 
-Open **Asset report** beside each source in `dist/import-previews/index.html`. Each row identifies the image, stylesheet, font, or media item by URL and figure, alt text, or CSS location. Expand **missing** for download errors, rejected formats, and size or time limits. **Omitted** includes video players in Reader and script-driven canvas in both layouts. The tool inventories assets visible in the downloaded HTML and processed CSS. A publisher script can create additional content when the original page runs.
+Open **Asset report** beside each source in `dist/import-previews/index.html`. Each row identifies the image, stylesheet, font, or media item by URL and figure, alt text, or CSS location. Expand **missing** for download errors, rejected formats, and size or time limits. **Omitted** includes canvases whose drawing script cannot be replayed. The tool inventories assets visible in the downloaded HTML and processed CSS. A publisher script can create additional content when the original page runs.
 
 The same results appear in `report.json` for comparisons. A failed page fetch is reported once before either layout runs. Each case checks article headings. Jiaxin Wen’s case also requires Figure 2 and four archived MP4s. Goodfire’s checks the saved SwiGLU neuron diagram by its alt text, and Transformer Circuits checks the link to its companion paper. Pasted URLs with UTM tags use the same expectations as the canonical URL. With `--screenshot`, Chromium blocks publisher requests during playback, plays each saved video, seeks to its midpoint, and reports its duration and any playback errors. Use `--focus '#vid-explainer'` with Jiaxin Wen’s article for a screenshot of the player. Screenshots also report images hidden by CSS. A missing expectation, failed layout, or browser error makes the command exit nonzero. Add `--fail-on-missing` to fail on an individual missing asset. Change the [default cases](tests/import-asset-sites.json) or use `--sites your-cases.json` to supply your own expectations.
 

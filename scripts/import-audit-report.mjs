@@ -5,7 +5,7 @@ export const escape=value=>String(value).replace(/[&<>"']/g,char=>({
 }[char]));
 
 export function summarizeAudit(audit,mode) {
-  const counts={reader:{saved:0,missing:0,omitted:0},archive:{saved:0,missing:0,omitted:0}};
+  const counts={archive:{saved:0,missing:0,omitted:0}};
   for (const asset of audit.assets) counts[asset.layout][asset.outcome]++;
   return {mode,errors:audit.errors,counts,assets:audit.assets};
 }
@@ -87,7 +87,7 @@ export async function inspectVideos(body) {
   return results;
 }
 
-// Playwright serializes this function into the Reader document or the saved frame.
+// Playwright serializes this function into the saved frame.
 export async function inspectImages(node,selector) {
   const images=Array.from(node.querySelectorAll(selector));
   images.forEach(image=>image.loading='eager');
@@ -118,27 +118,26 @@ export function auditBody(row) {
     (mode==='live'?'Live URL':mode==='har'?'Recorded HTTP responses (HAR)':'Offline HTML and assets')+
     ' · <a href="index.html">All previews</a> · <a href="report.json">JSON</a></p>';
   if (errors.source) return header+'<h2>Source unavailable</h2><p>'+escape(errors.source.detail)+
-    ' <code>'+escape(errors.source.code)+'</code></p><p>The import stopped before either layout could inspect any assets.</p>';
+    ' <code>'+escape(errors.source.code)+'</code></p><p>The import stopped before the saved layout could inspect any assets.</p>';
   if (row.error && !assets.length && !Object.keys(errors).length) return header+'<p>'+escape(row.error)+'</p>';
   const browser=row.renderIssues?.length?'<h2>Browser verification</h2><ul>'+row.renderIssues.map(issue=>
-    '<li>'+escape(issue.layout==='reader'?'Reader':'Saved layout')+' · '+escape(issue.detail)+' '+
+    '<li>'+escape(issue.detail)+' '+
     escape([issue.source,issue.context].filter(Boolean).join(' · '))+'</li>').join('')+'</ul>':'';
   const hidden=row.hiddenImages?.length?'<h2>Decoded images hidden at the preview width</h2><ul>'+row.hiddenImages.map(image=>
-    '<li>'+escape(image.layout==='reader'?'Reader':'Saved layout')+' · '+escape(image.source || image.context)+' · '+escape(image.detail)+'</li>').join('')+'</ul>':'';
-  const videos=row.archiveRendered?.videos;
+    '<li>'+escape(image.source || image.context)+' · '+escape(image.detail)+'</li>').join('')+'</ul>':'';
+  const videos=row.rendered?.videos;
   const playback=videos?.length?'<h2>Saved video playback</h2><table><thead><tr><th>Video</th><th>Duration</th><th>Playback and seek</th></tr></thead><tbody>'+
     videos.map(v=>'<tr><td>'+escape(assets.find(a=>a.digest===v.digest)?.source || v.label)+'</td><td>'+
       (Number.isFinite(v.duration)?v.duration.toFixed(2)+' s':'—')+'</td><td>'+escape(v.error || 'Played and sought to midpoint')+'</td></tr>').join('')+'</tbody></table>':'';
   const checks=row.checks?.length?'<h2>Expected article content</h2><ul>'+row.checks.map(check=>'<li>'+
-    (check.passed?'Found':'Missing')+' · '+(check.layout==='reader'?'Reader':'Saved layout')+' · '+escape(check.kind)+' · '+escape(check.expected)+'</li>').join('')+'</ul>':'';
+    (check.passed?'Found':'Missing')+' · '+escape(check.kind)+' · '+escape(check.expected)+'</li>').join('')+'</ul>':'';
   return header+(row.error?'<p>'+escape(row.error)+'</p>':'')+checks+browser+playback+hidden+'<p>Counts are uses of assets in the supplied HTML and its processed stylesheets. An image used twice can appear twice. '+
     'Content first created by publisher scripts is outside this inventory.</p>'+
-    ['reader','archive'].map(layout=>{
-      const name=layout==='reader'?'Reader':'Saved layout';
-      const page=layout==='reader'?row.page:row.archive;
-      return '<section><h2>'+name+'</h2>'+(errors[layout]?'<p>Layout unavailable. '+escape(errors[layout].detail)+
-        ' Any rows below show work done before conversion stopped.</p>':page?'<p><a href="'+escape(page)+'">Open '+name+' preview</a></p>':'')+
-        '<p>'+counts[layout].saved+' saved · '+counts[layout].missing+' missing · '+counts[layout].omitted+' intentionally omitted</p>'+
+    (()=>{
+      const layout='archive';
+      return '<section><h2>Saved layout</h2>'+(errors.archive?'<p>Layout unavailable. '+escape(errors.archive.detail)+
+        ' Any rows below show work done before conversion stopped.</p>':row.page?'<p><a href="'+escape(row.page)+'">Open the preview</a></p>':'')+
+        '<p>'+counts.archive.saved+' saved · '+counts.archive.missing+' missing · '+counts.archive.omitted+' intentionally omitted</p>'+
         ['missing','omitted','saved'].map(outcome=>{
           const rows=assets.filter(a=>a.layout===layout && a.outcome===outcome);
           if (!rows.length) return '';
@@ -150,5 +149,5 @@ export function auditBody(row) {
             rows.map(a=>'<tr><td>'+escape(a.kind)+'</td><td>'+escape(a.source)+'<br><small>'+escape(a.context)+
               '</small></td><td>'+escape(a.detail)+'<br><code>'+escape(a.code)+'</code></td></tr>').join('')+'</tbody></table></details>';
         }).join('')+'</section>';
-    }).join('');
+    })();
 }
