@@ -97,5 +97,10 @@
       {"selector": "d-article h2", "index": 8},
       {"selector": "d-appendix"}
     ]
+  },
+  {
+    "url": "https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key",
+    "headings": ["Plato’s Key"],
+    "scriptFigures": ["mx", "cx", "fig6", "ss"]
   }
 ]

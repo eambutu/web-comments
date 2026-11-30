@@ -38,6 +38,8 @@ export function checkSite(site,layout,doc,assets) {
       const expected=new URL(link,site.url).href;
       return {layout,kind:'link',expected,passed:[...doc.querySelectorAll('a[href]')].some(a=>a.getAttribute('href')===expected)};
     }),
+    ...(layout==='archive'?site.scriptFigures ?? []:[]).map(id=>({layout,kind:'script figure',expected:'#'+id,
+      passed:assets.some(a=>a.layout===layout && a.code==='script-figure' && a.context==='#'+id)})),
     // Script-rendered structure, such as numbered citations or inlined figure SVGs.
     ...(site.selectors ?? []).map(({selector,min})=>({
       layout,kind:'selector',expected:selector+' × '+min,passed:doc.querySelectorAll(selector).length>=min,
