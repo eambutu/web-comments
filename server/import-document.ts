@@ -13,18 +13,20 @@ const maxHtml=3*1024*1024;
 
 // These transforms take the same source and public asset loader. Neither consumes
 // the other's output. In comparison mode a failure leaves the other result usable.
+const timed=<T>(audit:ImportAudit|undefined,phase:string,task:Promise<T>)=>audit?audit.time(phase,task):task;
+
 export async function articleSnapshots(source:string,url:URL,load:LoadAsset,mode:ArticleMode,audit?:ImportAudit) {
   let readerError:unknown;
   // Both layouts run concurrently and share the loader's request cache, so CPU-bound
   // Reader image conversion overlaps the Saved layout's downloads.
   const pendingReader=mode==='archive'?Promise.resolve(undefined):
-    cleanArticle(source,url,async asset=>(await load(asset,'image'))?.body ?? null,audit).catch(error=>{
+    timed(audit,'reader',cleanArticle(source,url,async asset=>(await load(asset,'image'))?.body ?? null,audit)).catch(error=>{
       if (audit) audit.errors.reader=describeFailure(error);
       readerError=error;
       return undefined;
     });
   const pendingArchive=mode==='reader'?Promise.resolve(null):
-    bundleArticle(source,url,load,mode==='archive'?true:pendingReader.then(reader=>!reader),audit).catch(error=>{
+    timed(audit,'archive',bundleArticle(source,url,load,mode==='archive'?true:pendingReader.then(reader=>!reader),audit)).catch(error=>{
       if (audit) audit.errors.archive=describeFailure(error);
       return null;
     });
@@ -46,9 +48,10 @@ export async function importDocument(input:string,mode:ArticleMode='reader',audi
   let sourceReady=false;
   try {
     const url=importUrl(input);
-    const {url:source,body,contentType,charset}=await read(url,signal,
+    const fetched=read(url,signal,
       'text/html, application/pdf;q=0.9, text/plain;q=0.5, */*;q=0.1',
       type=>htmlContentTypes.includes(type)?maxHtml:maxBytes);
+    const {url:source,body,contentType,charset}=await (audit?audit.time('source',fetched):fetched);
     if (body.subarray(0,1024).includes('%PDF-')) return {kind:'pdf' as const,url:source.href,body};
     if (contentType==='application/pdf') throw new ImportError('The source returned a damaged or unsupported PDF.');
     if (htmlContentTypes.includes(contentType) || (body[0]===60 && body.length<=maxHtml)) {

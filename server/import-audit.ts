@@ -10,6 +10,17 @@ export type AssetEntry={
 export class ImportAudit {
   readonly assets:AssetEntry[]=[];
   readonly errors:Partial<Record<'source'|Layout,Failure>>={};
+  // Wall-clock milliseconds per import phase and per asset host, for production logs.
+  readonly timing:Record<string,number>={};
+  readonly hosts:Record<string,{requests:number;ms:number;bytes:number;slowest:number}>={};
+  time<T>(phase:string,task:Promise<T>):Promise<T> {
+    const started=performance.now();
+    return task.finally(()=>{ this.timing[phase]=Math.round(performance.now()-started); });
+  }
+  downloaded(url:URL,ms:number,bytes:number) {
+    const host=this.hosts[url.hostname] ??= {requests:0,ms:0,bytes:0,slowest:0};
+    host.requests++;host.ms+=Math.round(ms);host.bytes+=bytes;host.slowest=Math.max(host.slowest,Math.round(ms));
+  }
   private readonly downloads=new Map<string,Failure>();
 
   downloadFailed(kind:AssetKind,url:URL,failure:Failure) {

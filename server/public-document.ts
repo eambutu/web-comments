@@ -168,8 +168,13 @@ export function loadPublicAssets(signal:AbortSignal,audit?:ImportAudit,read=down
     if (!limit) hosts.set(host,limit=limitJobs(6));
     return limit;
   };
-  return budgetAssets(async (url,kind)=>(kind==='video'?limitVideos:limitHost(url.hostname))(()=>read(importUrl(url.href),kind==='video'?videoSignal():signal,acceptAsset[kind],
-    type=>assetSizeLimit(kind,type))),signal,audit,videoSignal);
+  return budgetAssets(async (url,kind)=>(kind==='video'?limitVideos:limitHost(url.hostname))(async ()=>{
+    const started=performance.now();
+    const result=await read(importUrl(url.href),kind==='video'?videoSignal():signal,acceptAsset[kind],type=>assetSizeLimit(kind,type))
+      .catch(error=>{ audit?.downloaded(url,performance.now()-started,0);throw error; });
+    audit?.downloaded(url,performance.now()-started,result.body.length);
+    return result;
+  }),signal,audit,videoSignal);
 }
 
 export function budgetAssets(load:LoadAsset,signal:AbortSignal,audit?:ImportAudit,videoSignal=()=>signal):LoadAsset {
