@@ -1,4 +1,6 @@
 import express from 'express';
+import { readFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -104,11 +106,12 @@ app.post('/api/import', async (req,res) => {
   // only public asset URLs and failure codes, never the account or document text.
   const audit=new ImportAudit();
   const started=Date.now();
+  const cpu=process.cpuUsage();
   let outcome='error';
   try {
     // Older clients requested the second representation with archive:true.
     const requested=input.data.mode ?? (input.data.archive?'both':'reader');
-    const result=await importDocument(input.data.url,articleMode==='both'?requested:articleMode,audit);
+    const result=await audit.time('import',importDocument(input.data.url,articleMode==='both'?requested:articleMode,audit));
     outcome=result.kind;
     if (result.kind==='pdf') {
       res.type('application/pdf').set('X-Web-Comments-Source',result.url).send(result.body);
@@ -119,12 +122,16 @@ app.post('/api/import', async (req,res) => {
           auth:authOptions,global:{headers:{Authorization:'Bearer '+token}},
         });
         try {
-          for (const {video,body} of videoFiles) await upload(db,videoPath(user.id,video.digest),body,'video/mp4');
+          await audit.time('videoUpload',(async ()=>{
+            for (const {video,body} of videoFiles) await upload(db,videoPath(user.id,video.digest),body,'video/mp4');
+          })());
         } catch {
           throw new ImportError('Could not save the private video attachments. Try importing the link again.',502);
         }
       }
-      res.json(snapshot);
+      const json=JSON.stringify(snapshot);
+      audit.timing.responseBytes=Buffer.byteLength(json);
+      res.type('application/json').send(json);
     }
   } catch (error) {
     if (!(error instanceof ImportError)) throw error;
@@ -132,6 +139,8 @@ app.post('/api/import', async (req,res) => {
     res.status(error.status).json({error:error.message});
   } finally {
     activeImports.delete(user.id);
+    const used=process.cpuUsage(cpu);
+    audit.timing.cpu=Math.round((used.user+used.system)/1000);
     logImport(input.data.url,outcome,Date.now()-started,audit);
   }
 });
@@ -141,7 +150,8 @@ function logImport(url:string,outcome:string,ms:number,audit:ImportAudit) {
   const missing=audit.assets.filter(asset=>asset.outcome==='missing')
     .map(({layout,kind,code,source,detail})=>({layout,kind,code,source,detail:detail.slice(0,160)}));
   const saved=audit.assets.filter(asset=>asset.outcome==='saved').length;
-  console.log('import '+JSON.stringify({source,outcome,ms,saved,missing:missing.slice(0,40),missingCount:missing.length,errors:audit.errors}));
+  console.log('import '+JSON.stringify({source,outcome,ms,timing:audit.timing,hosts:audit.hosts,saved,
+    missing:missing.slice(0,40),missingCount:missing.length,errors:audit.errors}));
 }
 app.use('/assets', express.static(fileURLToPath(new URL('./web/assets/',import.meta.url))));
 app.get('/archive-frame',(_req,res)=>{
@@ -193,4 +203,8 @@ app.use(((error,_req,res,_next) => {
   console.error('Web Comments request failed',error.code ?? error.status ?? 'unknown');
   if (!res.headersSent) res.status(500).json({error:'Web Comments could not complete this request.'});
 }) satisfies express.ErrorRequestHandler);
-app.listen(Number(process.env.PORT ?? 8787),'0.0.0.0',() => console.log('Web Comments is ready. Article layout mode is '+articleMode+'.'));
+app.listen(Number(process.env.PORT ?? 8787),'0.0.0.0',() => {
+  // The CPU quota explains import times on small instances.
+  const quota=(()=>{ try { return readFileSync('/sys/fs/cgroup/cpu.max','utf8').trim(); } catch { return 'unknown'; } })();
+  console.log('Web Comments is ready. Article layout mode is '+articleMode+'. CPUs '+availableParallelism()+', cgroup cpu.max '+quota+'.');
+});
