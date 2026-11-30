@@ -18,5 +18,10 @@
     "url": "https://transformer-circuits.pub/2025/attribution-graphs/methods.html",
     "headings": ["Circuit Tracing: Revealing Computational Graphs in Language Models", "Building an Interpretable Replacement Model"],
     "links": ["biology.html"]
+  },
+  {
+    "url": "https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key",
+    "headings": ["Plato’s Key"],
+    "scriptFigures": ["mx", "cx", "fig6", "ss"]
   }
 ]

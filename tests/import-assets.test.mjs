@@ -62,6 +62,44 @@ test('the saved layout explains images, video posters, canvas, publisher CSS and
   assert.deepEqual(snapshot,await run(undefined),'enabling diagnostics leaves the saved documents identical');
 });
 
+test('script-drawn SVG figures replay with the helper scripts they call and share one stylesheet',async()=>{
+  // Reduced from Plato's Key: figures fill an empty SVG through a shared helper declared in an earlier script.
+  const figure=id=>'<figure class="anim" id="'+id+'"><div class="anim-stage"><svg role="img"></svg></div>'+
+    '<div class="anim-cap"><p><strong>Step.</strong> One</p></div><figcaption>Figure '+id+'.</figcaption></figure>';
+  const source='<html><head><style>.anim-stage svg{width:100%;height:240px} .unused-rule{color:red}</style></head><body><article>'+
+    '<h1>Script figures</h1><p>Readable text.</p>'+
+    '<script>\nvar PK = (function () { return {run: function (o) { document.getElementById(o.id).querySelector("svg").innerHTML="<circle r=\'4\'/>"; }}; })();\n</script>'+
+    '<script>\nfunction unrelated() {}\n</script>'+
+    figure('mx')+'<script>(function () { PK.run({id: "mx"}); })();</script>'+
+    figure('cx')+'<script>(function () { PK.run({id: "cx"}); })();</script>'+
+    '<figure id="orphan"><svg></svg><figcaption>No script draws this.</figcaption></figure>'+
+    '<figure id="wired"><svg class="wires" aria-hidden="true"></svg><ul><li>Input</li></ul></figure>'+
+    '<svg class="icon" width="10" height="10"></svg></article></body></html>';
+  const audit=new ImportAudit();
+  const {archive}=await articleSnapshots(source,page,async()=>null,audit);
+  assert.equal(archive.figures.length,2);
+  const [first,second]=archive.figures;
+  assert.match(first.script,/var PK =/);
+  assert.match(first.script,/PK\.run\(\{id: "mx"\}\)/);
+  assert.doesNotMatch(first.script,/unrelated|"cx"/);
+  assert.ok(first.script.indexOf('var PK')<first.script.indexOf('PK.run'),'the helper runs before the figure');
+  assert.match(first.markup,/<svg role="img"( \/>|><\/svg>)/);
+  assert.match(first.markup,/anim-cap/);
+  assert.match(first.css,/\.anim-stage svg/);
+  assert.doesNotMatch(first.css,/unused-rule/);
+  assert.equal(second.css,'');
+  assert.equal(second.cssFrom,0);
+  assert.deepEqual(observed(audit,'archive','script-figure').map(x=>x.context),['#mx','#cx']);
+  const {document}=parseHTML(archive.html);
+  assert.equal(document.querySelectorAll('[data-wc-figure-slot]').length,2);
+  // Figures never leave a blank box: the slot and the unscripted figure show a link to the original.
+  assert.equal(document.querySelectorAll('[data-wc-placeholder]').length,3);
+  assert.equal(document.querySelector('#orphan [data-wc-placeholder] a').getAttribute('href'),page.href.replace(/#.*$/,'')+'#orphan');
+  assert.equal(document.querySelector('#mx figcaption').textContent,'Figure mx.');
+  assert.ok(document.querySelector('svg.icon'),'an empty SVG outside a figure is left alone');
+  assert.ok(document.querySelector('#wired svg.wires'),'a decorative empty SVG is left alone');
+});
+
 test('MP4 import tries alternate sources, deduplicates bytes and preserves a link and poster on failure',async()=>{
   const markup='<figure id="working"><video autoplay onplay="x()" src="/truncated" poster="cover.png">'+
     '<source type="video/webm" src="/skip"><source type="video/mp4; codecs=avc1" src="/movie"></video></figure>'+

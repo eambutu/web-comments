@@ -7,7 +7,7 @@ import { documentTooComplex, inlineSvg, rasterMime } from './article-image';
 import { describeFailure, type AssetKind, type LoadAsset, type ArticleAsset } from './public-document';
 import { assetContext, assetSource, auditSvgReferences, mediaSource, type ImportAudit } from './import-audit';
 import { captureVideos, prefetchVideos, prepareVideos } from './archive-video';
-import { canvasPlaceholder, finishFigures, prepareFigures, slotFigures } from './archive-figures';
+import { canvasPlaceholder, finishFigures, isDrawnElement, prepareFigures, slotFigures } from './archive-figures';
 
 function webUrl(value:string|null,base:URL) {
   if (!value?.trim()) return null;
@@ -311,6 +311,15 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
     }
   }
   document.querySelectorAll(stripped).forEach(node=>node.remove());
+  // An empty SVG in a figure is drawn by script, like a canvas. Never leave its blank box.
+  for (const svg of document.querySelectorAll('svg')) {
+    // Decorative layers, such as wires over a diagram, stay as they are.
+    if (!isDrawnElement(svg) || svg.getAttribute('aria-hidden')==='true' ||
+        !(svg.closest('figure') || scriptFigures.some(({host})=>host.contains(svg)))) continue;
+    const link=new URL(address);
+    link.hash=svg.closest('[id]')?.id ?? '';
+    svg.replaceWith(canvasPlaceholder(document,link.href));
+  }
   for (const media of document.querySelectorAll('audio,canvas')) {
     const poster=media.getAttribute('poster');
     if (!poster && media.localName==='canvas') {
@@ -370,7 +379,9 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
       const url=webUrl(raw,base);
       if (raw?.startsWith('#')) element.setAttribute('href',raw);
       else if (url) {
-        const local=url.origin===address.origin && url.pathname===address.pathname && url.search===address.search && url.hash;
+        // A placeholder's link must open the original page, not scroll the saved copy.
+        const local=!element.parentElement?.hasAttribute('data-wc-placeholder') &&
+          url.origin===address.origin && url.pathname===address.pathname && url.search===address.search && url.hash;
         element.setAttribute('href',local?url.hash:url.href);
         if (!local) {
           element.setAttribute('target','_blank');

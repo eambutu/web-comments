@@ -56,7 +56,8 @@ export function mountFigures(frame:HTMLIFrameElement,shell:HTMLElement,figures:A
     overlay.addEventListener('load',()=>{
       // A second load means the publisher script navigated its frame away.
       if (++loads>1) { stop();return; }
-      overlay.contentWindow?.postMessage({token,...figure},'*');
+      const css=figure.cssFrom===undefined?figure.css:figures[figure.cssFrom]?.css ?? '';
+      overlay.contentWindow?.postMessage({token,...figure,css},'*');
       setTimeout(()=>{ if (!live) stop(); },5000);
     });
     window.addEventListener('message',receive);
