@@ -142,9 +142,23 @@ export function assetSizeLimit(kind:AssetKind,type:string) {
   return kind==='image'?maxArticleImageBytes:kind==='style'?512000:1024*1024;
 }
 
+// Like a browser's per-host connection pool, cap parallel asset downloads so a
+// stylesheet with dozens of font faces does not open dozens of connections at once.
+function limitParallel(maxParallelDownloads:number) {
+  let active=0;
+  const queue:(()=>void)[]=[];
+  return async <T>(task:()=>Promise<T>)=>{
+    if (active>=maxParallelDownloads) await new Promise<void>(resolve=>queue.push(resolve));
+    active++;
+    try { return await task(); }
+    finally { active--;queue.shift()?.(); }
+  };
+}
+
 export function loadPublicAssets(signal:AbortSignal,audit?:ImportAudit,read=download,videoSignal=()=>signal):LoadAsset {
-  return budgetAssets(async (url,kind)=>read(importUrl(url.href),kind==='video'?videoSignal():signal,acceptAsset[kind],
-    type=>assetSizeLimit(kind,type)),signal,audit,videoSignal);
+  const limitAssets=limitParallel(8),limitVideos=limitParallel(4);
+  return budgetAssets(async (url,kind)=>(kind==='video'?limitVideos:limitAssets)(()=>read(importUrl(url.href),kind==='video'?videoSignal():signal,acceptAsset[kind],
+    type=>assetSizeLimit(kind,type))),signal,audit,videoSignal);
 }
 
 export function budgetAssets(load:LoadAsset,signal:AbortSignal,audit?:ImportAudit,videoSignal=()=>signal):LoadAsset {

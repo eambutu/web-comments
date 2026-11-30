@@ -6,7 +6,7 @@ import { plainArticleHtml } from '../shared/article-mode';
 import { inlineSvg, rasterMime } from './article-image';
 import { describeFailure, type AssetKind, type LoadAsset, type ArticleAsset } from './public-document';
 import { assetContext, assetSource, auditSvgReferences, mediaSource, type ImportAudit } from './import-audit';
-import { captureVideos, prepareVideos } from './archive-video';
+import { captureVideos, prefetchVideos, prepareVideos } from './archive-video';
 
 function webUrl(value:string|null,base:URL) {
   if (!value?.trim()) return null;
@@ -28,7 +28,9 @@ function fontMime(bytes:Buffer) {
 
 // Preserve the publisher's DOM and CSS. The archive frame enforces its own CSP and
 // sanitizes this representation again, including when it comes from private Storage.
-export async function bundleArticle(source:string,address:URL,load:LoadAsset,wantTextFallback:boolean,audit?:ImportAudit) {
+// wantTextFallback may be pending while the Reader runs concurrently. The text is
+// then captured speculatively and kept only if the Reader did not produce a snapshot.
+export async function bundleArticle(source:string,address:URL,load:LoadAsset,wantTextFallback:boolean|Promise<boolean>,audit?:ImportAudit) {
   function failed(code:string,detail:string) {
     if (audit) audit.errors.archive={code,detail};
     return null;
@@ -44,7 +46,9 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
   const missing=new Set<string>();
   const resources=new Map<string,Promise<ArticleAsset|null>>();
   let encodedBytes=0;
-  async function resource(url:URL,kind:AssetKind) {
+  // Starts a download without waiting for it. Prefetching lets stylesheet fonts and
+  // images download concurrently while the sheets are still inlined in cascade order.
+  function request(url:URL,kind:AssetKind) {
     url=new URL(url);
     url.hash='';
     const key=kind+' '+url.href;
@@ -58,11 +62,72 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     } else if (!pending) {
       audit?.downloadFailed(kind,url,{code:'resource-limit',detail:'Saved layout reached 80 distinct asset requests.'});
     }
-    const result=await pending;
-    if (!result) missing.add(url.href);
+    return {url,pending:pending ?? Promise.resolve(null)};
+  }
+  async function resource(url:URL,kind:AssetKind,deferred?:(()=>void)[]) {
+    const started=request(url,kind);
+    const result=await started.pending;
+    if (!result) deferMissing(deferred,started.url.href);
     return result;
   }
-  async function dataUrl(raw:string,baseUrl:URL,kind:'font'|'image',context:string,htmlImage=false) {
+  // A failed @font-face source only counts as missing when no later source loads.
+  function deferMissing(deferred:(()=>void)[]|undefined,href:string) {
+    if (deferred) deferred.push(()=>missing.add(href));
+    else missing.add(href);
+  }
+  function deferRecord(deferred:(()=>void)[]|undefined,...entry:Parameters<ImportAudit['record']>) {
+    if (!audit) return;
+    if (deferred) deferred.push(()=>audit.record(...entry));
+    else audit.record(...entry);
+  }
+  function cssUrls(declaration:Declaration) {
+    const urls:valueParser.FunctionNode[]=[];
+    valueParser(declaration.value).walk(node=>{
+      if (node.type==='function' && node.value.toLowerCase()==='url') {
+        urls.push(node);
+        return false;
+      }
+    });
+    return urls.map(node=>node.nodes[0]?.type==='string'?node.nodes[0].value:valueParser.stringify(node.nodes).trim())
+      .filter(raw=>!raw.startsWith('#'));
+  }
+  function isFontSource(declaration:Declaration) {
+    return declaration.prop.toLowerCase()==='src' && declaration.parent?.type==='atrule' &&
+      (declaration.parent as AtRule).name.toLowerCase()==='font-face';
+  }
+  function importUrlOf(rule:AtRule,baseUrl:URL) {
+    const first=valueParser(rule.params).nodes[0];
+    const raw=first?.type==='string'?first.value:first?.type==='function' && first.value.toLowerCase()==='url'?
+      first.nodes[0]?.value:null;
+    return {raw,url:webUrl(raw ?? null,baseUrl)};
+  }
+  // Request what a stylesheet will need: each font face's first source, other CSS
+  // images, and imported sheets. Fallback font formats load only if the first fails.
+  async function prefetchSheet(css:string,baseUrl:URL,ancestors:Set<string>):Promise<void> {
+    if (css.length>512000 || !/url\s*\(|@import/i.test(css)) return;
+    let root;
+    try { root=postcss.parse(css); } catch { return; }
+    const nested:Promise<void>[]=[];
+    // Match the inlining order: declarations first, then imported sheets.
+    root.walkDecls(decl=>{
+      if (!/url\s*\(/i.test(decl.value)) return;
+      const urls=cssUrls(decl);
+      const font=isFontSource(decl);
+      for (const raw of font?urls.slice(0,1):urls) {
+        if (/^data:/i.test(raw)) continue;
+        const url=webUrl(raw,baseUrl);
+        if (url) request(url,font?'font':'image');
+      }
+    });
+    root.walkAtRules(/^import$/i,rule=>{
+      const {url}=importUrlOf(rule,baseUrl);
+      if (!url || ancestors.has(url.href) || ancestors.size>=4) return;
+      nested.push(request(url,'style').pending.then(asset=>asset?
+        prefetchSheet(asset.body.toString('utf8'),asset.url,new Set([...ancestors,url.href])):undefined));
+    });
+    await Promise.all(nested);
+  }
+  async function dataUrl(raw:string,baseUrl:URL,kind:'font'|'image',context:string,htmlImage=false,deferred?:(()=>void)[]) {
     // Existing inline data is already offline. Keep only static resource types here.
     if ((kind==='image' && /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[\da-z+/=\s]+$/i.test(raw)) ||
         (kind==='font' && /^data:font\/(?:woff2?|[ot]tf);base64,[\da-z+/=\s]+$/i.test(raw))) {
@@ -71,13 +136,13 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     }
     const url=webUrl(raw,baseUrl);
     if (!url) {
-      audit?.record('archive',kind,assetSource(raw,baseUrl),context,'missing','unsupported-url','No supported public URL or static data URI.');
+      deferRecord(deferred,'archive',kind,assetSource(raw,baseUrl),context,'missing','unsupported-url','No supported public URL or static data URI.');
       return null;
     }
-    const asset=await resource(url,kind);
+    const asset=await resource(url,kind,deferred);
     if (!asset) {
       const requested=new URL(url);requested.hash='';
-      audit?.record('archive',kind,requested.href,context,'missing','unavailable','The asset loader returned no file.');
+      deferRecord(deferred,'archive',kind,requested.href,context,'missing','unavailable','The asset loader returned no file.');
       return null;
     }
     let bytes=asset.body;
@@ -89,8 +154,8 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     }
     const size=4*Math.ceil(bytes.length/3);
     if (!mime || encodedBytes+size>maxArchiveBytes-source.length) {
-      missing.add(url.href);
-      audit?.record('archive',kind,url.href,context,'missing',mime?'archive-bytes':'unsupported-bytes',
+      deferMissing(deferred,url.href);
+      deferRecord(deferred,'archive',kind,url.href,context,'missing',mime?'archive-bytes':'unsupported-bytes',
         mime?'Embedding this asset would exceed the 12 MiB archive budget.':'The bytes did not match a supported static '+kind+' (SVG limit 480000 bytes).');
       return null;
     }
@@ -109,14 +174,14 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
         return false;
       }
     });
-    const isFont=declaration.prop.toLowerCase()==='src' && declaration.parent?.type==='atrule' &&
-      declaration.parent.name.toLowerCase()==='font-face';
+    const isFont=isFontSource(declaration);
+    const fontFailures:(()=>void)[]=[];
     for (const node of urls) {
       const raw=node.nodes[0]?.type==='string'?node.nodes[0].value:valueParser.stringify(node.nodes).trim();
       if (raw.startsWith('#')) continue;
       if (isFont) {
         // A font face needs one usable source. Reserve space for other families and figures.
-        const data=await dataUrl(raw,baseUrl,'font',audit?baseUrl.href+' · @font-face':'');
+        const data=await dataUrl(raw,baseUrl,'font',audit?baseUrl.href+' · @font-face':'',false,fontFailures);
         if (data) { declaration.value='url("'+data+'")';return; }
         continue;
       }
@@ -124,8 +189,10 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
       const data=await dataUrl(raw,baseUrl,'image',audit?baseUrl.href+' · '+declaration.prop:'');
       node.nodes=[{type:'string',quote:'"',value:data ?? '',sourceIndex:0,sourceEndIndex:0}];
     }
-    if (isFont) declaration.remove();
-    else declaration.value=value.toString();
+    if (isFont) {
+      for (const report of fontFailures) report();
+      declaration.remove();
+    } else declaration.value=value.toString();
   }
 
   async function sheet(css:string,baseUrl:URL,ancestors:Set<string>,sourceName:string,context:string):Promise<string> {
@@ -147,10 +214,7 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
     for (const decl of declarations) await cssValue(decl,baseUrl);
     for (const rule of imports) {
       const parsed=valueParser(rule.params).nodes;
-      const first=parsed[0];
-      const raw=first?.type==='string'?first.value:first?.type==='function' && first.value.toLowerCase()==='url'?
-        first.nodes[0]?.value:null;
-      const url=webUrl(raw ?? null,baseUrl);
+      const {raw,url}=importUrlOf(rule,baseUrl);
       if (url && !ancestors.has(url.href) && ancestors.size<4) {
         const asset=await resource(url,'style');
         if (asset) {
@@ -204,15 +268,18 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
   }
   const players=prepareVideos(document,base,address);
   let textFallback:string|null=null;
+  let emptyLayout=false;
   if (wantTextFallback) {
     // Capture plain text before inlining binary assets. Historical clients can
     // open this as HTML when this is the document's only saved representation.
     const body=document.body.cloneNode(true) as HTMLElement;
     body.querySelectorAll('style,svg,template,[hidden]').forEach(node=>node.remove());
     const text=body.innerText.trim();
-    if (!text && !body.querySelector('img,video')) return failed('empty-layout','No article text, image or video remained.');
+    emptyLayout=!text && !body.querySelector('img,video');
+    if (emptyLayout && wantTextFallback===true) return failed('empty-layout','No article text, image or video remained.');
     textFallback=plainArticleHtml(text);
   }
+  const loadVideo=prefetchVideos(players,load);
   const images=new Map<Element,string>();
   for (const element of document.querySelectorAll('*')) {
     if (element.localName==='img') {
@@ -250,8 +317,25 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
       } else element.removeAttribute('href');
     }
   }
-  // Fetch article figures first so optional font variants cannot exhaust the budget.
+  // Request article figures first so optional font variants cannot exhaust the budget.
+  // The shared loader assigns its byte budget in request order.
   const figures=Array.from(images);
+  for (const [,raw] of figures) {
+    const url=webUrl(raw,base);
+    if (url) request(url,'image');
+  }
+  const sheets=[...document.querySelectorAll('style'),...document.querySelectorAll('link')];
+  const prefetched=Promise.all([
+    ...sheets.map(node=>{
+      if (node.localName==='style') return prefetchSheet(node.textContent ?? '',base,new Set([base.href]));
+      const rel=node.getAttribute('rel')?.toLowerCase().split(/\s+/) ?? [];
+      const url=webUrl(node.getAttribute('href'),base);
+      if (!url || !rel.includes('stylesheet') || rel.includes('alternate') || node.hasAttribute('disabled')) return;
+      return request(url,'style').pending.then(asset=>asset?
+        prefetchSheet(asset.body.toString('utf8'),asset.url,new Set([asset.url.href])):undefined);
+    }),
+    ...Array.from(document.querySelectorAll('[style]'),node=>prefetchSheet('x{'+node.getAttribute('style')+'}',base,new Set())),
+  ]).catch(()=>{});
   for (let index=0;index<figures.length;index+=4) {
     const batch=figures.slice(index,index+4);
     await Promise.all(batch.map(([,raw])=>{
@@ -269,7 +353,8 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
   }
   document.querySelectorAll('source,track').forEach(node=>node.remove());
   // Replace each sheet in place to keep CSS cascade order. Resolve inline author fonts first.
-  for (const node of [...document.querySelectorAll('style'),...document.querySelectorAll('link')]) {
+  await prefetched;
+  for (const node of sheets) {
     let css='',cssBase=base,sourceName='inline stylesheet';
     if (node.localName==='link') {
       const url=webUrl(node.getAttribute('href'),base);
@@ -306,7 +391,11 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,wan
       node.removeAttribute('style');
     }
   }
-  const videoFiles=await captureVideos(players,load,missing,audit);
+  const videoFiles=await captureVideos(players,loadVideo,missing,audit);
+  if (wantTextFallback instanceof Promise) {
+    if (!await wantTextFallback) textFallback=null;
+    else if (emptyLayout) return failed('empty-layout','No article text, image or video remained.');
+  }
   const html='<!doctype html>'+document.documentElement.outerHTML;
   if (Buffer.byteLength(html)>maxArchiveBytes) return failed('archive-bytes','The final saved layout exceeded 12 MiB.');
   const note=[omittedMedia?'Embedded media can be opened on the original page.':'',

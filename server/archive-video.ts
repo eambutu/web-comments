@@ -58,6 +58,22 @@ export function prepareVideos(document:Document,base:URL,address:URL) {
   });
 }
 
+// Start each player's first MP4 early. Capture reads the same memoized downloads
+// in document order, so its limits and budget order are unchanged.
+export function prefetchVideos(players:ReturnType<typeof prepareVideos>,load:LoadAsset):LoadAsset {
+  const pending=new Map<string,ReturnType<LoadAsset>>();
+  const memo:LoadAsset=(url,kind)=>{
+    let result=pending.get(url.href);
+    if (!result) pending.set(url.href,result=load(url,kind));
+    return result;
+  };
+  for (const {urls} of players.slice(0,maxArticleVideos)) {
+    const href=urls.values().next().value;
+    if (href) memo(new URL(href),'video').catch(()=>null);
+  }
+  return memo;
+}
+
 export async function captureVideos(players:ReturnType<typeof prepareVideos>,load:LoadAsset,missing:Set<string>,audit?:ImportAudit) {
   const files=new Map<string,VideoFile>();
   const requests=new Map<string,ArchiveVideo|Failure>();
