@@ -84,6 +84,7 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
   const [status,setStatus]=useState('');
   const [menu,setMenu]=useState<MenuState|null>(null);
   const [renaming,setRenaming]=useState<{id:string;value:string}|null>(null);
+  const [renamed,setRenamed]=useState('');
   const [importing,setImporting]=useState(false);
   const [url,setUrl]=useState('');
   const [importError,setImportError]=useState('');
@@ -194,7 +195,7 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
   }
   async function rename(id:string,value:string) {
     const entry=entries.find(item=>item.id===id);
-    setRenaming(null);
+    setRenaming(null);setRenamed(id);
     if (!entry || value.trim()===entry.title) return;
     const title=value.trim() || entry.capturedTitle || entry.title;
     setEntries(items=>items.map(item=>item.id===id?{...item,title}:item));
@@ -230,7 +231,11 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
   useEffect(()=>{
     if (!menu) return;
     const close=(event:Event)=>{
-      if (event instanceof KeyboardEvent && event.key!=='Escape') return;
+      if (event instanceof KeyboardEvent) {
+        if (event.key!=='Escape') return;
+        // Esc closes only the menu, not the drawer behind it.
+        event.stopPropagation();
+      }
       if (event instanceof PointerEvent && (event.target as Element|null)?.closest?.('.app-menu')) return;
       setMenu(null);
     };
@@ -294,9 +299,9 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
       {entries.map(entry=>renaming?.id===entry.id
         ? <div key={entry.id} className="app-rename"><InlineInput label="Document name" value={renaming.value} autoFocus emphasis
           onChange={value=>setRenaming({id:entry.id,value})} onSubmit={()=>void rename(entry.id,renaming.value)}
-          onCancel={()=>setRenaming(null)}/></div>
+          onCancel={()=>{setRenaming(null);setRenamed(entry.id);}}/></div>
         : <DocumentRow key={entry.id} id={'library-source-'+entry.id} title={entry.title} kind={entry.kind} host={host(entry.source)}
-          current={current?.id===entry.id} menuOpen={menu?.entry.id===entry.id}
+          current={current?.id===entry.id} autoFocus={renamed===entry.id} menuOpen={menu?.entry.id===entry.id}
           status={statusOf(entry,activity.get(entry.id),savingIds.has(entry.id))}
           onOpen={()=>{if (current?.id!==entry.id) void openEntry(entry);}} onMenu={anchor=>showMenu(entry,anchor)}/>)}
       {!entries.length && !newRows.length && !loading && <p className="wc-drawer-empty">Imported documents appear here.</p>}

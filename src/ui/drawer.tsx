@@ -3,15 +3,19 @@ import { FloatingSurface, IconButton, StatusIndicator, type Status } from './com
 import { MoreIcon } from './icons';
 
 // One document in the drawer: type icon, title, and a status that becomes ⋯ on hover.
-export function DocumentRow({title,kind,host,current=false,status,menuOpen=false,onOpen,onMenu,id}:{
+export function DocumentRow({title,kind,host,current=false,status,menuOpen=false,onOpen,onMenu,id,autoFocus=false}:{
   title:string;kind:'html'|'pdf';host?:string;current?:boolean;status:Status;menuOpen?:boolean;
-  onOpen:()=>void;onMenu:(anchor:HTMLElement)=>void;id?:string;
+  onOpen:()=>void;onMenu:(anchor:HTMLElement)=>void;id?:string;autoFocus?:boolean;
 }) {
   const row=useRef<HTMLDivElement>(null);
+  useEffect(()=>{if (autoFocus) row.current?.querySelector<HTMLElement>('.wc-doc-open')?.focus({preventScroll:true});},[autoFocus]);
   const initial=(host?.replace(/^www\./,'')[0] ?? title.trim()[0] ?? '?').toUpperCase();
   return <div ref={row} className={'wc-doc-row'+(current?' wc-doc-row-current':'')+(status==='reply'?' wc-doc-row-unread':'')}
     data-menu-open={menuOpen || undefined}
-    onContextMenu={event=>{event.preventDefault();onMenu(row.current!);}}>
+    onContextMenu={event=>{event.preventDefault();onMenu(row.current!);}}
+    onKeyDown={event=>{
+      if (event.key==='ContextMenu' || (event.shiftKey && event.key==='F10')) {event.preventDefault();onMenu(row.current!);}
+    }}>
     <button type="button" id={id} className="wc-doc-open" aria-current={current?'page':undefined} onClick={onOpen} title={title}>
       <span className={'wc-type-icon'+(kind==='pdf'?' wc-type-icon-pdf':'')} aria-hidden="true">{kind==='pdf'?'PDF':initial}</span>
       <span className="wc-doc-title">{title}</span>
@@ -56,19 +60,31 @@ export function HoverDrawer({label,children,footer,keepOpen=false,open:forced,on
         requestAnimationFrame(()=>document.getElementById('wc-drawer-tab')?.focus());
       }
     };
+    // A tap or click outside closes it too, which is how touch screens dismiss it.
+    const outside=(event:PointerEvent)=>{
+      if (keep.current || forced!==undefined || nav.current?.contains(event.target as Node)) return;
+      change(false);
+    };
+    // Tapping into a framed page moves focus out of this window.
+    const away=()=>{if (!keep.current && forced===undefined) change(false);};
     document.addEventListener('keydown',escape);
-    return ()=>document.removeEventListener('keydown',escape);
+    document.addEventListener('pointerdown',outside,true);
+    window.addEventListener('blur',away);
+    return ()=>{
+      document.removeEventListener('keydown',escape);document.removeEventListener('pointerdown',outside,true);
+      window.removeEventListener('blur',away);
+    };
   },[open]);
   return <>
     {!open && <button type="button" id="wc-drawer-tab" className="wc-drawer-tab" aria-label={'Show '+label.toLowerCase()}
-      aria-expanded="false" onMouseEnter={()=>change(true)} onFocus={event=>{
+      aria-expanded="false" onPointerEnter={event=>{if (event.pointerType==='mouse') change(true);}} onFocus={event=>{
         if (returning.current) {returning.current=false;return;}
         byKeyboard.current=event.currentTarget.matches(':focus-visible');change(true);
       }} onClick={()=>change(true)}>
       <span aria-hidden="true"/>
     </button>}
     {open && <FloatingSurface as="nav" ref={nav} className="wc-drawer" aria-label={label}
-      onMouseLeave={()=>{if (!keep.current) change(false);}}
+      onPointerLeave={event=>{if (event.pointerType==='mouse' && !keep.current) change(false);}}
       onBlur={event=>{
         if (!keep.current && !event.currentTarget.contains(event.relatedTarget as Node) && event.relatedTarget) change(false);
       }}>

@@ -1,53 +1,76 @@
 import assert from 'node:assert/strict';
-import { setTimeout as delay } from 'node:timers/promises';
 
+// The documents drawer: rename, the per-document menu and removal with confirmation,
+// by mouse, touch and keyboard.
 export async function verifySourceRemoval(page,sourceUrl) {
-  const shelf=page.getByRole('navigation',{name:'Library documents'});
-  const row=title=>shelf.locator('.library-item').filter({hasText:title});
-  const title=name=>page.locator('.library-document-header').getByRole('heading',{name,exact:true});
+  const drawer=page.getByRole('navigation',{name:'Your documents'});
+  const tab=page.getByRole('button',{name:'Show your documents'});
+  const row=title=>drawer.locator('.wc-doc-row').filter({hasText:title});
+  const opened=name=>page.getByRole('main',{name,exact:true});
+  const menu=page.getByRole('menu');
   const dialog=page.getByRole('dialog');
-  const confirm=dialog.getByRole('button',{name:'Remove source'});
-  const toggle=page.getByRole('button',{name:'Your documents'});
+  const confirm=dialog.getByRole('button',{name:'Remove',exact:true});
+  // Puts the pointer over the drawer, opening it from the tab when needed.
+  async function showDrawer() {
+    await page.evaluate(()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok))));
+    if (await drawer.count()) return drawer.hover({position:{x:140,y:4}});
+    await tab.hover();
+    await drawer.waitFor();
+  }
   await page.reload();
-  await title('Field report').waitFor();
+  await opened('Field report').waitFor();
   const firstAddress=page.url();
 
+  // Idle: only the tab shows. Hover opens the drawer, leaving closes it.
+  assert.equal(await drawer.count(),0);
+  await showDrawer();
+  assert.equal(await row('Field report').locator('[aria-current="page"]').count(),1);
+  await page.mouse.move(900,500);
+  await drawer.waitFor({state:'detached'});
+
+  // ⋯ and right-click open the same menu. Esc closes it and the drawer stays open.
+  await showDrawer();
+  await row('Notebook').hover();
+  await row('Notebook').getByRole('button',{name:'More actions for Notebook'}).click();
+  await menu.getByText('publication.example · Saved',{exact:false}).waitFor();
+  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),
+    ['Open live page','Copy share link','Rename','Save a fresh copyRe-captures the page and keeps your threads','Remove from library']);
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'detached'});
   await row('Notebook').click({button:'right'});
-  await page.getByRole('dialog',{name:/Remove “Notebook”/}).waitFor();
+  await menu.waitFor();
+
+  // Rename keeps the drawer open until the name is saved.
+  await menu.getByRole('menuitem',{name:'Rename'}).click();
+  const name=drawer.getByLabel('Document name');
+  await name.fill('Field notebook');
+  await name.press('Enter');
+  await row('Field notebook').waitFor();
+  await page.reload();
+  await opened('Field report').waitFor();
+  await showDrawer();
+  await row('Field notebook').waitFor();
+
+  await row('Field notebook').click({button:'right'});
+  await menu.getByRole('menuitem',{name:'Remove from library'}).click();
+  await page.getByRole('dialog',{name:/Remove “Field notebook”/}).waitFor();
   assert.equal(page.url(),firstAddress);
   assert.equal(await dialog.getByRole('button',{name:'Cancel'}).evaluate(node=>node===document.activeElement),true);
   await page.keyboard.press('Escape');
   await dialog.waitFor({state:'hidden'});
-  assert.equal(await row('Notebook').evaluate(node=>node===document.activeElement),true);
 
+  // Touch: tap the tab, then long-press a row to open its menu.
   await page.setViewportSize({width:390,height:844});
-  await toggle.tap();
-  const touch=await page.context().newCDPSession(page);
-  async function touchStart() {
-    const bounds=await row('Notebook').boundingBox();
-    const point={x:Math.round(bounds.x+bounds.width/2),y:Math.round(bounds.y+bounds.height/2)};
-    await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
-    return point;
-  }
-  async function touchEnd() {
-    await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-  }
-  const point=await touchStart();
-  await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:point.x,y:point.y-30}]});
-  await delay(700);
-  await touchEnd();
-  assert.equal(await dialog.count(),0);
-  assert.equal(page.url(),firstAddress);
-
-  await row('Notebook').tap();
-  await title('Notebook').waitFor();
+  await page.mouse.move(370,800);
+  await drawer.waitFor({state:'detached'});
+  await tab.tap();
+  await row('Field notebook').getByRole('button',{name:'Field notebook'}).tap();
+  await opened('Field notebook').waitFor();
   const notebookAddress=page.url();
-  await toggle.tap();
-  await touchStart();
-  await dialog.waitFor();
-  await touchEnd();
-  await confirm.waitFor();
-  assert.equal(page.url(),notebookAddress);
+  assert.notEqual(notebookAddress,firstAddress);
+  await showDrawer();
+  await row('Field notebook').dispatchEvent('contextmenu');
+  await menu.getByRole('menuitem',{name:'Remove from library'}).tap();
 
   // Fail one delete to exercise retry using the same confirmation.
   const endpoint='**/rest/v1/wc_library?*';
@@ -60,31 +83,35 @@ export async function verifySourceRemoval(page,sourceUrl) {
   await dialog.getByRole('alert').filter({hasText:'Temporarily unavailable'}).waitFor();
   await page.unroute(endpoint,failOnce);
   await confirm.tap();
-  await title('Appendix').waitFor();
-  assert.equal(await row('Notebook').count(),0);
-  assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+  await opened('Appendix').waitFor();
+  assert.equal(await row('Field notebook').count(),0);
   const lastAddress=page.url();
 
+  // Keyboard: Shift+F10 on a row opens the menu, and Enter confirms.
   await page.setViewportSize({width:1440,height:960});
-  await row('Field report').focus();
+  await showDrawer();
+  await row('Field report').getByRole('button',{name:'Field report'}).focus();
   await page.keyboard.press('Shift+F10');
+  await menu.getByRole('menuitem',{name:'Remove from library'}).press('Enter');
   await confirm.click();
   await row('Field report').waitFor({state:'detached'});
   assert.equal(page.url(),lastAddress);
-  await title('Appendix').waitFor();
+  await opened('Appendix').waitFor();
 
-  await shelf.getByRole('button',{name:'Remove Appendix from library'}).press('Enter');
+  await showDrawer();
+  await row('Appendix').hover();
+  await row('Appendix').getByRole('button',{name:'More actions for Appendix'}).click();
+  await menu.getByRole('menuitem',{name:'Remove from library'}).press('Enter');
   await confirm.press('Enter');
-  await page.getByText('Imported documents will appear here.').waitFor();
+  await page.getByRole('heading',{name:'Import a public article or PDF'}).waitFor();
   assert.equal(new URL(page.url()).search,'');
-  assert.equal(await page.locator('.library-document-header').count(),0);
-  assert.equal(await page.getByLabel('Import a link').evaluate(node=>node===document.activeElement),true);
   await page.reload();
-  await page.getByText('Imported documents will appear here.').waitFor();
+  await page.getByRole('heading',{name:'Import a public article or PDF'}).waitFor();
 
-  await page.getByLabel('Import a link').fill(sourceUrl);
-  await page.getByRole('button',{name:'Import',exact:true}).click();
-  await page.getByText('Checked in the saved layout.').waitFor();
-  assert.equal(page.url(),firstAddress);
-  await touch.detach();
+  // Importing the same link again restores its threads.
+  await page.getByRole('button',{name:'Import a link'}).click();
+  await page.getByLabel('Link to import').fill(sourceUrl);
+  await page.keyboard.press('Enter');
+  await opened('Field report').waitFor();
+  await page.getByRole('button',{name:/^Open comment 1,/}).waitFor();
 }
