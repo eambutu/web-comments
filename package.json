@@ -13,6 +13,8 @@
     "test:canvas": "node tests/canvas-browser.mjs",
     "test:figures": "npm run build && node tests/figure-browser.mjs",
     "test:distill": "npm run build && node tests/distill-browser.mjs",
+    "test:frame": "npm run build && node tests/frame-browser.mjs",
+    "test:visual": "npm run build && node tests/visual-browser.mjs",
     "test:playground": "npm run build && node tests/playground-browser.mjs",
     "eval:inline": "npm run build && node scripts/inline-eval.mjs"
   },

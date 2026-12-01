@@ -160,6 +160,8 @@ const acceptAsset:Record<AssetKind,string>={
 // by their signature before they are embedded.
 const genericContentType=/^(?:application|binary)\/octet-stream$/;
 const maxDataBytes=1024*1024;
+// Utility-class frameworks ship one large sheet per site. Saving prunes rules no element uses.
+export const maxStylesheetBytes=4*1024*1024;
 
 export function assetSizeLimit(kind:AssetKind,type:string) {
   if (kind==='video') {
@@ -172,7 +174,7 @@ export function assetSizeLimit(kind:AssetKind,type:string) {
       (kind==='font' && !/^(font\/|application\/(?:font|x-font|octet-stream|vnd\.ms-fontobject))/.test(type))) {
     throw new ImportError('Unsupported '+kind+' content type: '+(type || '(none)')+'.',422,'unsupported-content-type');
   }
-  return kind==='image'?maxArticleImageBytes:kind==='style'?512000:1024*1024;
+  return kind==='image'?maxArticleImageBytes:kind==='style'?maxStylesheetBytes:1024*1024;
 }
 
 // Like a browser's per-host connection pool, cap parallel asset downloads to each

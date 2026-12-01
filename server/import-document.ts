@@ -7,7 +7,7 @@ export { assetSizeLimit, budgetAssets, fileTooLarge, ImportError, importUrl, isP
 export { ImportAudit } from './import-audit';
 
 const maxBytes=24*1024*1024;
-const maxHtml=3*1024*1024;
+const maxHtml=8*1024*1024;
 
 export async function articleSnapshots(source:string,url:URL,load:LoadAsset,audit?:ImportAudit) {
   const trace=audit ?? new ImportAudit();

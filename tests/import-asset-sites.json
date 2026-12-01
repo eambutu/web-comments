@@ -3,16 +3,78 @@
     "url": "https://jiaxin-wen.github.io/blog/reward-hacking-propensity.html",
     "headings": ["Generalization Science I: Reward Hacking Propensity"],
     "images": ["figures/rh/fig_toy_example.png"],
-    "videos": ["figures/rh/explainer.mp4", "figures/rh/kernel_transcripts.mp4", "figures/rh/boat_hacking_step44.mp4", "figures/rh/boat_student10k_lagoon_x6b.mp4"]
+    "videos": ["figures/rh/explainer.mp4", "figures/rh/kernel_transcripts.mp4", "figures/rh/boat_hacking_step44.mp4", "figures/rh/boat_student10k_lagoon_x6b.mp4"],
+    "selectors": [
+      {"selector": ".katex", "min": 40},
+      {"selector": ".katex-display", "min": 5},
+      {"selector": "video[data-wc-autoplay]", "min": 3},
+      {"selector": "video[poster^=\"data:image/jpeg\"]", "min": 1},
+      {"selector": "#fig4-spoil-btn", "min": 1},
+      {"selector": "p [data-wc-sidenote]", "min": 3}
+    ],
+    "visual": [
+      {"selector": "h1"},
+      {"selector": "#transmission"},
+      {"selector": "#fig-3"},
+      {"selector": "#sec-3-2-2"},
+      {"selector": "#sec-3-2-3"},
+      {"selector": "#anim-rollouts"},
+      {"selector": "#rl-dynamics"},
+      {"selector": "#appendix-c"}
+    ]
   },
   {
     "url": "https://openai.com/index/an-alien-mind/",
-    "headings": ["An Alien Mind", "Teaching machines to love"]
+    "headings": ["An Alien Mind", "Teaching machines to love"],
+    "reference": "static",
+    "visual": [
+      {"selector": "h1"},
+      {"selector": "h2"},
+      {"selector": "h2", "index": 2},
+      {"selector": "h2", "index": 5}
+    ]
   },
   {
     "url": "https://www.goodfire.com/research/neurons-as-an-interpretable-basis",
     "headings": ["Neurons as an Interpretable Basis", "Neuron Sparsity and Effective Range"],
-    "imageAltPrefixes": ["A single bias-free SwiGLU neuron."]
+    "imageAltPrefixes": ["A single bias-free SwiGLU neuron."],
+    "hideOriginal": "#cb-initial-banner",
+    "visual": [
+      {"selector": "h1"},
+      {"selector": "#introduction"},
+      {"selector": "#background-the-structure-of-a-swiglu-neuron"},
+      {"selector": "#neuron-sparsity-and-effective-range"},
+      {"selector": "#a-double-negative-surprise"}
+    ]
+  },
+  {
+    "url": "https://www.goodfire.com/research/neuron-communities",
+    "headings": ["Discovering Neuron Communities in Language Models", "Case study: an + vowel agreement", "Footnotes"],
+    "selectors": [
+      {"selector": "h2#method", "min": 1},
+      {"selector": "mark", "min": 1000},
+      {"selector": "nav button", "min": 2}
+    ],
+    "hideOriginal": "#cb-initial-banner",
+    "visual": [
+      {"selector": "h1"},
+      {"selector": "#method"},
+      {"selector": "#case-study-an--vowel-agreement"},
+      {"selector": "#further-examples"},
+      {"selector": "#footnote-label"}
+    ]
+  },
+  {
+    "url": "https://mathrulestheworld.github.io/persona-neurons/",
+    "headings": ["SGD as a Pointer: Finding Persona Neurons on Request", "References"],
+    "selectors": [{"selector": ".katex", "min": 20}, {"selector": "figure svg", "min": 5}],
+    "visual": [
+      {"selector": "h1"},
+      {"selector": "#turning-fine-tuning-into-a-neuron"},
+      {"selector": "#does-it-work-twelve-personas-other"},
+      {"selector": "#learning-vs-steering-what-is-sgd"},
+      {"selector": "#refs"}
+    ]
   },
   {
     "url": "https://transformer-circuits.pub/2025/attribution-graphs/methods.html",
@@ -27,6 +89,13 @@
       {"selector": "d-footnote > sup", "min": 40},
       {"selector": "d-citation-list li", "min": 100},
       {"selector": ".cg-div [data-wc-placeholder]", "min": 3}
+    ],
+    "visual": [
+      {"selector": "d-title"},
+      {"selector": "d-article h2"},
+      {"selector": "d-article h2", "index": 3},
+      {"selector": "d-article h2", "index": 8},
+      {"selector": "d-appendix"}
     ]
   },
   {

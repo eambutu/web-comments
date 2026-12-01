@@ -1,5 +1,6 @@
 import { parseHTML } from 'linkedom';
 import postcss, { type AtRule, type Rule } from 'postcss';
+import { styleText } from './css-text';
 import { maxArchiveFigures, maxFigureCss, maxFigureMarkup, maxFigureScript, type ArchiveFigure } from '../shared/article-archive';
 
 // A canvas or SVG figure the publisher draws with an inline script. The script runs later in
@@ -41,6 +42,18 @@ function scriptHosts(document:Document,scripts:string[]) {
           !Array.from(hosts.keys()).some(host=>host.contains(node) || node.contains(host))) hosts.set(node,using);
       break;
     }
+  }
+  // A chart whose script reveals or toggles series from a button, such as "Spoil our
+  // results", has its interaction in the script too. Its SVG can hold over a thousand shapes.
+  for (const button of document.querySelectorAll('figure[id] button')) {
+    const host=button.closest('figure[id]')!;
+    if (outerTags.includes(host.localName) || host.querySelectorAll('*').length>4000 ||
+        Array.from(hosts.keys()).some(other=>other.contains(host) || host.contains(other))) continue;
+    const ids:string[]=[];
+    for (let node:Element|null=button;node && node!==host.parentElement;node=node.parentElement) if (node.id) ids.push(node.id);
+    const pattern=new RegExp('[\'"#](?:'+ids.map(escapeRegExp).join('|')+')[\'"\\s.:\\[]');
+    const using=scripts.flatMap((text,index)=>pattern.test(text)?[index]:[]);
+    if (using.length) hosts.set(host,using);
   }
   return hosts;
 }
@@ -161,7 +174,7 @@ export function finishFigures(figures:PreparedFigure[],sheets:string[]):ArchiveF
       });
     }
     // Keep the slot and the frame aligned. Without its rules the script still runs unstyled.
-    let css=kept.toString().replaceAll('<','\\3c ');
+    let css=styleText(kept);
     if (css.length>maxFigureCss) css='';
     // Figures from one page usually keep the same rules and fonts. Store them once.
     const shared=css?result.findIndex(earlier=>earlier.cssFrom===undefined && earlier.css===css):-1;

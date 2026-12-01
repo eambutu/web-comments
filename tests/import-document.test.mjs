@@ -53,7 +53,7 @@ test('long articles keep the saved layout and a bounded text fallback',async () 
   assert.match(archive.html,/^<!--web-comments:saved-layout-text:1--><pre>/);
 });
 
-test('inline SVG charts count separately from the 20000-element document limit',async () => {
+test('inline SVG charts count separately from the 100000-element document limit',async () => {
   // Reduced from Goodfire's "Neurons as an Interpretable Basis": about 13700 HTML elements
   // and 18500 SVG shapes, including one scatter plot with over 13000 circles.
   const url=new URL('https://www.goodfire.com/research/neurons-as-an-interpretable-basis');
@@ -66,6 +66,8 @@ test('inline SVG charts count separately from the 20000-element document limit',
   assert.equal(result.title,'Neurons as an Interpretable Basis');
   assert.ok(result.archive,'the Saved layout keeps the chart page');
   assert.equal(parseHTML(result.archive.html).document.querySelectorAll('svg circle').length,18500);
-  await assert.rejects(articleSnapshots(page(20500,0),url,load),/exceeded 20000 elements outside inline SVG/);
+  // Goodfire's "Discovering Neuron Communities" marks up token highlights with about 54000 elements.
+  assert.ok((await articleSnapshots(page(54000,0),url,load)).archive);
+  await assert.rejects(articleSnapshots(page(100500,0),url,load),/exceeded 100000 elements outside inline SVG/);
   await assert.rejects(articleSnapshots(page(10,100_500),url,load),/inline SVG exceeded 100000 elements/);
 });

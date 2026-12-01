@@ -4,12 +4,15 @@ import valueParser from 'postcss-value-parser';
 import { maxArchiveBytes, type ArticleArchive } from '../shared/article-archive';
 import { plainArticleHtml } from '../shared/article-text';
 import { documentTooComplex, inlineSvg, rasterMime } from './article-image';
-import { describeFailure, type AssetKind, type LoadAsset, type ArticleAsset } from './public-document';
+import { describeFailure, maxStylesheetBytes, type AssetKind, type LoadAsset, type ArticleAsset } from './public-document';
 import { assetContext, assetSource, auditSvgReferences, mediaSource, type ImportAudit } from './import-audit';
 import { captureVideos, prefetchVideos, prepareVideos } from './archive-video';
 import { canvasPlaceholder, finishFigures, isDrawnElement, prepareFigures, slotFigures } from './archive-figures';
 import { isDistill, renderDistill } from './archive-distill';
 import { isCircuits, renderCircuits } from './archive-circuits';
+import { styleText } from './css-text';
+import { renderAutoMath } from './archive-math';
+import { renderSidenotes } from './archive-sidenotes';
 
 const maxRequests=240;
 
@@ -109,7 +112,7 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
   // Font faces wait until every sheet is parsed, so only families the page uses load.
   type ParsedSheet={root:ReturnType<typeof postcss.parse>;baseUrl:URL};
   async function prefetchSheet(css:string,baseUrl:URL,ancestors:Set<string>,parsed:ParsedSheet[]):Promise<void> {
-    if (css.length>512000) return;
+    if (css.length>maxStylesheetBytes) return;
     let root;
     try { root=postcss.parse(css); } catch { return; }
     parsed.push({root,baseUrl});
@@ -137,6 +140,91 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
     face.each(node=>{ if (node.type==='decl' && node.prop.toLowerCase()==='font-family') family=familyName(node.value); });
     return family;
   }
+  // Whether a selector matches an element, ignoring state and pseudo-elements.
+  // Unknown or unsupported selectors count as matching.
+  const matches=new Map<string,boolean>();
+  // Each name used anywhere in the document. A selector naming a tag, class, id or
+  // attribute that no element has cannot match, and this check is cheap enough for
+  // pages with 50000 elements, where querying every selector would block for seconds.
+  let names:{tags:Set<string>;classes:Set<string>;ids:Set<string>;attributes:Set<string>;elements:number}|undefined;
+  function indexNames() {
+    const index={tags:new Set<string>(),classes:new Set<string>(),ids:new Set<string>(),attributes:new Set<string>(),elements:0};
+    for (const element of document.querySelectorAll('*')) {
+      index.elements++;
+      index.tags.add(element.localName.toLowerCase());
+      for (const {name,value} of Array.from(element.attributes)) {
+        index.attributes.add(name.toLowerCase());
+        if (name==='class') value.split(/\s+/).forEach(token=>index.classes.add(token));
+        else if (name==='id') index.ids.add(value);
+      }
+    }
+    return index;
+  }
+  const unescapeCss=(value:string)=>value.replace(/\\(?:([\da-f]{1,6})\s?|(.))/gi,(_,hex,char)=>hex?String.fromCodePoint(parseInt(hex,16)):char);
+  // Reads the selector's simple parts, skipping functional pseudo-classes such as
+  // :not(), and honoring escapes in utility classes like .md\:flex or .\[clip-path\:x\].
+  function possible(selector:string) {
+    const index=names ??= indexNames();
+    const ident=/^(?:\\(?:[\da-f]{1,6}\s?|[^\n\da-f])|[\w-]|[^\x00-\x7f])+/i;
+    for (let i=0;i<selector.length;) {
+      const char=selector[i],rest=selector.slice(i+1);
+      if (char==='.' || char==='#') {
+        const name=rest.match(ident)?.[0] ?? '';
+        if (name && !(char==='.'?index.classes:index.ids).has(unescapeCss(name))) return false;
+        i+=1+name.length;
+      } else if (char==='[') {
+        const name=rest.match(/^\s*([\w-]+)\s*(?:\]|[~^$*]?=|\|=)/)?.[1];
+        if (name && !index.attributes.has(name.toLowerCase())) return false;
+        let quote='';
+        for (i++;i<selector.length;i++) {
+          const c=selector[i];
+          if (c==='\\') i++;
+          else if (quote) { if (c===quote) quote=''; }
+          else if (c==='"' || c==="'") quote=c;
+          else if (c===']') break;
+        }
+        i++;
+      } else if (char===':') {
+        const name=rest.match(/^:?[\w-]+/)?.[0] ?? '';
+        i+=1+name.length;
+        if (selector[i]==='(') {
+          for (let depth=0;i<selector.length;i++) {
+            if (selector[i]==='\\') i++;
+            else if (selector[i]==='(') depth++;
+            else if (selector[i]===')' && !--depth) { i++;break; }
+          }
+        }
+      } else if (/[a-z]/i.test(char)) {
+        const name=selector.slice(i).match(/^[\w-]+/)![0];
+        if (!index.tags.has(name.toLowerCase())) return false;
+        i+=name.length;
+      } else i+=char==='\\'?2:1;
+    }
+    return true;
+  }
+  function matched(selector:string) {
+    let result=matches.get(selector);
+    if (result===undefined) {
+      const host=selector.replace(/(?<!\\)::?(?:before|after|first-line|first-letter|marker|placeholder|selection|backdrop)\b/gi,'')
+        .replace(/(?<!\\)::?[\w-]+(?:\([^)]*\))?/g,match=>/^:(?:not|is|where|has)\(/i.test(match)?match:'').trim() || '*';
+      try { result=possible(selector) && (names!.elements>5000 || !!document.querySelector(host)); } catch { result=true; }
+      matches.set(selector,result);
+    }
+    return result;
+  }
+  // Large framework sheets (OpenAI's is 640 KB) mostly style other pages. Drop rules
+  // whose selectors match nothing here, then at-rules left empty.
+  function pruneUnused(root:ReturnType<typeof postcss.parse>) {
+    root.walkRules(rule=>{
+      const parent=rule.parent;
+      if (parent?.type==='atrule' && /keyframes$/i.test((parent as AtRule).name)) return;
+      if (rule.selector.includes('&')) return;
+      if (!rule.selectors.some(matched)) rule.remove();
+    });
+    root.walkAtRules(rule=>{
+      if (/^(?:media|supports|layer|container)$/i.test(rule.name) && rule.nodes && !rule.nodes.length) rule.remove();
+    });
+  }
   // Families named by a rule that matches an element, an inline style, an SVG
   // attribute or a custom property. Unknown selectors count as matching.
   let usedFamilies:Set<string>|undefined;
@@ -148,17 +236,6 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
       const lower=value.toLowerCase();
       return [...declared].filter(family=>lower.includes(family));
     };
-    const matches=new Map<string,boolean>();
-    function matched(selector:string) {
-      let result=matches.get(selector);
-      if (result===undefined) {
-        const host=selector.replace(/::?(?:before|after|first-line|first-letter|marker|placeholder|selection|backdrop)\b/gi,'')
-          .replace(/::?[\w-]+(?:\([^)]*\))?/g,match=>/^:(?:not|is|where|has)\(/i.test(match)?match:'').trim() || '*';
-        try { result=!!document.querySelector(host); } catch { result=true; }
-        matches.set(selector,result);
-      }
-      return result;
-    }
     for (const {root} of sheets) {
       root.walkDecls(decl=>{
         const prop=decl.prop.toLowerCase();
@@ -185,6 +262,19 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
         (kind==='font' && /^data:font\/(?:woff2?|[ot]tf);base64,[\da-z+/=\s]+$/i.test(raw))) {
       audit?.record('archive',kind,assetSource(raw,baseUrl),context,'saved',htmlImage?'embedded-image':'embedded','Already embedded in the source.');
       return raw;
+    }
+    // Icons and decorations are often URL-encoded SVG. Keep them once they are static.
+    const svgData=kind==='image' && raw.match(/^data:image\/svg\+xml((?:;[\w-]+=[^;,]*)*)(;base64)?,(.*)$/is);
+    if (svgData) {
+      let markup:string|null=null;
+      try { markup=svgData[2]?Buffer.from(svgData[3],'base64').toString('utf8'):decodeURIComponent(svgData[3]); } catch {}
+      const svg=markup && markup.length<=480000?parseHTML(markup).document.documentElement:null;
+      const bytes=svg?.localName==='svg'?inlineSvg(svg):null;
+      if (bytes) {
+        encodedBytes+=4*Math.ceil(bytes.length/3);
+        audit?.record('archive',kind,assetSource(raw,baseUrl),context,'saved',htmlImage?'embedded-image':'embedded','Kept the static SVG data URI.');
+        return 'data:image/svg+xml;base64,'+bytes.toString('base64');
+      }
     }
     const url=webUrl(raw,baseUrl);
     if (!url) {
@@ -254,9 +344,9 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
   }
 
   async function sheet(css:string,baseUrl:URL,ancestors:Set<string>,sourceName:string,context:string):Promise<string> {
-    if (css.length>512000) {
+    if (css.length>maxStylesheetBytes) {
       missing.add(baseUrl.href);
-      audit?.record('archive','style',sourceName,context,'missing','stylesheet-size-limit','The stylesheet exceeded 512000 characters.');
+      audit?.record('archive','style',sourceName,context,'missing','stylesheet-size-limit','The stylesheet exceeded '+maxStylesheetBytes+' characters.');
       return '';
     }
     let root;
@@ -265,6 +355,7 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
       audit?.record('archive','style',sourceName,context,'missing','invalid-css','The stylesheet could not be parsed.');
       return '';
     }
+    if (css.length>64000) pruneUnused(root);
     const declarations:Declaration[]=[];
     const imports:AtRule[]=[];
     root.walkDecls(decl=>{ declarations.push(decl); });
@@ -295,10 +386,8 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
       }
       rule.remove();
     }
-    // Style is serialized as HTML raw text. Escaping the less-than character in
-    // CSS prevents a string or comment from closing the style element.
     audit?.record('archive','style',sourceName,context,'saved','embedded','Inlined the stylesheet.');
-    return root.toString().replaceAll('<','\\3c ');
+    return styleText(root);
   }
 
   // Pages whose layout and figures come from their own scripts: render what those
@@ -311,12 +400,14 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
       audit?.record('archive','data',url,what,'missing','unavailable','The page script would have loaded this file.');
     }
   }
+  if (renderSidenotes(document)) audit?.record('archive','media','sidenote script','body','saved','rendered-sidenotes','Placed the footnotes in the margin as the page script does.');
+  if (renderAutoMath(document)) audit?.record('archive','media','KaTeX auto-render','body','saved','rendered-math','Typeset the TeX that the page script renders in the browser.');
   const rendered=documentTooComplex(document);
   if (rendered) return failed('element-limit',rendered);
   // Rendered figures and lists count toward the archive like the source markup.
   const markupBytes=Math.max(source.length,document.documentElement.outerHTML.length);
 
-  const stripped='script,noscript,iframe,frame,frameset,object,embed,portal,base,meta,template,foreignObject,animate,animateMotion,animateTransform,set,form,input,select,textarea,button';
+  const stripped='script,noscript,iframe,frame,frameset,object,embed,portal,base,meta,template,foreignObject,animate,animateMotion,animateTransform,set,form,input,select,textarea';
   // Capture script-drawn canvas figures before their scripts are removed.
   const scriptFigures=prepareFigures(document);
   if (audit) {
@@ -338,6 +429,12 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
     const link=new URL(address);
     link.hash=svg.closest('[id]')?.id ?? '';
     svg.replaceWith(canvasPlaceholder(document,link.href));
+  }
+  // Buttons carry visible labels and icons (menus, tabs, copy buttons). Without scripts
+  // or forms they are inert, so keep them as plain buttons.
+  for (const button of document.querySelectorAll('button')) {
+    button.setAttribute('type','button');
+    for (const name of ['form','formaction','formmethod','formtarget','formenctype','formnovalidate','popovertarget','popovertargetaction','commandfor','command']) button.removeAttribute(name);
   }
   for (const media of document.querySelectorAll('audio,canvas')) {
     const poster=media.getAttribute('poster');
