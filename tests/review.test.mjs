@@ -77,6 +77,7 @@ before(async () => {
   await client.exec(await readFile(new URL('../supabase/migrations/20261127091651_web_comments_library.sql',import.meta.url),'utf8'));
   await client.exec(await readFile(new URL('../supabase/migrations/20261128013054_remove_library_source.sql',import.meta.url),'utf8'));
   await client.exec(await readFile(new URL('../supabase/migrations/20261201060000_web_comments_ai_requests.sql',import.meta.url),'utf8'));
+  await client.exec(await readFile(new URL('../supabase/migrations/20261201120000_web_comments_library_title.sql',import.meta.url),'utf8'));
   await client.query('insert into auth.users(id) values($1),($2)',[owner,other]);
 });
 after(async () => { await client.close(); });
@@ -165,6 +166,32 @@ test('only the signed-in owner can remove a library entry, and re-import restore
     assert.equal((await db.query('select id from wc_messages where page_id=$1',[page.page_id])).rows[0].id,message.id);
     await account(other);
     assert.equal((await db.query('select page_id from wc_library where page_id=$1',[otherCopy.page.page_id])).rowCount,1);
+  } finally {
+    await client.exec("reset role; select set_config('test.jwt','{}',false)");
+  }
+});
+
+test('a person can rename their own library entry, and a fresh copy keeps the name',async () => {
+  const source='https://example.com/rename-source';
+  const body='Entry to rename';
+  const save="select wc_save_import($1,'Captured title','html',$2,$2,true,'',$3,null,null,$4) as page";
+  const rename='update wc_library set title=$2 where page_id=$1 returning title';
+  await client.exec('set role authenticated');
+  try {
+    await account(owner);
+    const {rows:[{page}]}=await db.query(save,[source,digest(body),body,'<p>'+body+'</p>']);
+    await client.query("select set_config('test.jwt',$1,false)",['{"client_id":"test"}']);
+    assert.equal((await db.query(rename,[page.page_id,'From an agent'])).rowCount,0);
+    await client.exec("select set_config('test.jwt','{}',false)");
+    await account(other);
+    assert.equal((await db.query(rename,[page.page_id,'Not mine'])).rowCount,0);
+    await account(owner);
+    await assert.rejects(db.query(rename,[page.page_id,'  padded ']));
+    await assert.rejects(db.query('update wc_library set imported_at=now() where page_id=$1',[page.page_id]));
+    assert.equal((await db.query(rename,[page.page_id,'My shade notes'])).rows[0].title,'My shade notes');
+    const fresh='Entry to rename, updated';
+    await db.query(save,[source,digest(fresh),fresh,'<p>'+fresh+'</p>']);
+    assert.equal((await db.query('select title from wc_library where page_id=$1',[page.page_id])).rows[0].title,'My shade notes');
   } finally {
     await client.exec("reset role; select set_config('test.jwt','{}',false)");
   }

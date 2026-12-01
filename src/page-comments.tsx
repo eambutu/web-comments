@@ -2,11 +2,13 @@ import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { commentLayer, type PageAdapter } from './comment-layer';
 import type { CommentStore } from './comment-store';
+import type { Capture } from './model';
 import { Conversation, type CardView, type SendToPage } from './inline-conversation';
 
 // In-page comments for the web app and the playground: the shared layer plus the thread card.
-export function PageComments({adapter,store,source,alwaysShowPill=false}:{
+export function PageComments({adapter,store,source,alwaysShowPill=false,prepare}:{
   adapter:()=>PageAdapter;store:CommentStore;source:string;alwaysShowPill?:boolean;
+  prepare?:(capture:Capture)=>Promise<Capture>;
 }) {
   const [surface]=useState(()=>document.createElement('div'));
   const [view,setView]=useState<CardView>({type:'closed'});
@@ -38,5 +40,5 @@ export function PageComments({adapter,store,source,alwaysShowPill=false}:{
       layer.current=null;size.disconnect();observer.disconnect();controls.dispose();
     };
   },[adapter,surface,alwaysShowPill]);
-  return createPortal(<Conversation {...{store,source,view,missing,send,setView,resolveRequests}}/>,surface);
+  return createPortal(<Conversation {...{store,source,view,missing,send,setView,resolveRequests,prepare}}/>,surface);
 }

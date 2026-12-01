@@ -38,6 +38,12 @@ export function HoverDrawer({label,children,footer,keepOpen=false,open:forced,on
     if (open && byKeyboard.current) nav.current?.querySelector<HTMLElement>('[aria-current="page"],button')?.focus();
     byKeyboard.current=false;
   },[open]);
+  // A menu or field kept the drawer open while the pointer left. Close once it is done.
+  useEffect(()=>{
+    if (keepOpen || forced!==undefined || !shown) return;
+    const node=nav.current;
+    if (node && !node.matches(':hover') && !node.contains(document.activeElement)) change(false);
+  },[keepOpen]);
   function change(next:boolean) {
     setShown(next);
     onOpenChange?.(next);

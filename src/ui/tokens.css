@@ -35,6 +35,8 @@
   --wc-pressed: #e4e4e8;
   --wc-avatar: #ececef;
   --wc-handle: #c4c4cc;
+  --wc-backdrop: rgba(20, 20, 30, .32);
+  --wc-pdf-backdrop: #2a2a30;
 
   /* One accent: focus rings, the import button, the generic AI avatar. */
   --wc-accent: #5b5bd6;

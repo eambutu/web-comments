@@ -3,7 +3,7 @@ import { errorText } from './client';
 import type { CommentStore } from './comment-store';
 import { CommentBody } from './document-panel';
 import type { CardToPage, PageToCard } from './inline-protocol';
-import { aiRequest, type Message, type Thread } from './model';
+import { aiRequest, type Capture, type Message, type Thread } from './model';
 import { ThreadCard, type CardMessage } from './ui';
 
 export type CardView=Extract<PageToCard,{type:'closed'|'draft'|'thread'}>;
@@ -19,9 +19,11 @@ export function shortTime(value?:string,now=Date.now()) {
 }
 
 // The thread card bound to a comment store. The page layer decides where it sits.
-export function Conversation({store,source,view,missing,send,setView,resolveRequests=0}:{
+export function Conversation({store,source,view,missing,send,setView,resolveRequests=0,prepare}:{
   store:CommentStore;source:string;view:CardView;missing:string[];send:SendToPage;setView:(view:CardView)=>void;
   resolveRequests?:number;
+  // Lets a saved document map the selection onto its pinned text before posting.
+  prepare?:(capture:Capture)=>Promise<Capture>;
 }) {
   const [records,setRecords]=useState<{threads:Thread[];messages:Message[]}>({threads:[],messages:[]});
   const [error,setError]=useState('');
@@ -79,8 +81,9 @@ export function Conversation({store,source,view,missing,send,setView,resolveRequ
     onPost={()=>void act(async()=>{
       if (view.capture.url!==source) throw Error('Select the passage again on this page.');
       const id=ids.current.draft;
-      const page=await store.save(view.capture);
-      await store.add({source,page,thread:null,anchor:view.capture.anchor,body:draft.trim(),id});
+      const capture=prepare?await prepare(view.capture):view.capture;
+      const page=await store.save(capture);
+      await store.add({source,page,thread:null,anchor:capture.anchor,body:draft.trim(),id});
       const next=await refresh.current();
       const added=next?.messages.find(message=>message.id===id);
       ids.current.draft=crypto.randomUUID();

@@ -276,7 +276,9 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
     },
     dispose() {
       abort.abort();clearTimeout(reindex);cancelAnimationFrame(raf);stopObserving();
-      adapter.dispose();root.unmount();host.remove();
+      adapter.dispose();host.remove();
+      // React may still be rendering the component that disposed the layer.
+      queueMicrotask(()=>root.unmount());
     },
   };
 }
@@ -347,6 +349,67 @@ export function htmlAdapter({root,capture,highlightName}:{
     },
     dispose() {
       view.CSS.highlights.delete(highlightName);view.CSS.highlights.delete(draftName);
+      doc.adoptedStyleSheets=doc.adoptedStyleSheets.filter(sheet=>sheet!==style);
+    },
+  };
+}
+
+// A PDF in the pdf.js viewer: anchors are page boxes, highlights are the viewer's markers.
+type PdfViewer = {
+  captureRange(range:Range):Capture|null;binaryHash():string|undefined;highlight(threads:Thread[]):string[];
+};
+export function pdfAdapter({pages,viewer,highlightName}:{pages:HTMLElement;viewer:PdfViewer;highlightName:string}):PageAdapter {
+  const doc=pages.ownerDocument,view=doc.defaultView!;
+  const draftName=highlightName+'-draft';
+  const token=tokenValues(['--wc-highlight-draft','--wc-highlight-draft-text']);
+  const style=new view.CSSStyleSheet();
+  style.replaceSync(`::highlight(${draftName}){background-color:${token['--wc-highlight-draft']};color:${token['--wc-highlight-draft-text']}}`);
+  doc.adoptedStyleSheets=[...doc.adoptedStyleSheets,style];
+  return {
+    doc,
+    contains:node=>pages.contains(node),
+    capture:range=>viewer.captureRange(range),
+    targets(threads) {
+      const result=new Map<string,Target>();
+      const binaryHash=viewer.binaryHash();
+      for (const thread of threads) {
+        const anchor=thread.anchor;
+        if (anchor.kind!=='pdf' || !binaryHash || anchor.binaryHash!==binaryHash) continue;
+        const sheet=pages.querySelector<HTMLElement>(`.sheet[data-page="${anchor.page}"]`);
+        if (!sheet) continue;
+        const sorted=[...anchor.rects].sort((a,b)=>a.y-b.y || a.x-b.x);
+        const boxes=()=>{
+          const page=sheet.getBoundingClientRect();
+          return sorted.map(rect=>new DOMRect(page.left+rect.x*page.width,page.top+rect.y*page.height,rect.w*page.width,rect.h*page.height));
+        };
+        const visible=(box:DOMRect|undefined)=>box && box.bottom>0 && box.top<view.innerHeight ? box : null;
+        result.set(thread.id,{
+          order:anchor.page*10+(sorted[0]?.y ?? 0),
+          line:()=>visible(boxes()[0]),
+          last:()=>visible(boxes().at(-1)),
+          column:()=>{
+            const page=sheet.getBoundingClientRect();
+            return page.bottom>0 && page.top<view.innerHeight ? page : null;
+          },
+          reveal:()=>sheet.scrollIntoView({block:'center'}),
+          hit:(x,y)=>boxes().some(box=>x>=box.left && x<box.right && y>=box.top && y<box.bottom),
+        });
+      }
+      return result;
+    },
+    paint(threads,targets,draft) {
+      viewer.highlight(threads.filter(thread=>targets.has(thread.id)));
+      if (draft) view.CSS.highlights.set(draftName,new view.Highlight(draft));
+      else view.CSS.highlights.delete(draftName);
+    },
+    observe(changed) {
+      const mutations=new MutationObserver(changed);
+      mutations.observe(pages,{childList:true});
+      const size=new view.ResizeObserver(changed);size.observe(pages);
+      return ()=>{mutations.disconnect();size.disconnect();};
+    },
+    dispose() {
+      view.CSS.highlights.delete(draftName);
       doc.adoptedStyleSheets=doc.adoptedStyleSheets.filter(sheet=>sheet!==style);
     },
   };
