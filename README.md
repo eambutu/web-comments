@@ -1,31 +1,42 @@
 # Web Comments
 
-Web Comments lets you save a webpage or PDF, annotate a passage, and keep the discussion beside the document. Use the web library in an ordinary browser or capture a page from the Chrome side panel. A connected ChatGPT app can review a saved document and write replies under its pending `@AI` questions.
+Web Comments lets you save a webpage or PDF, comment on any passage, and get replies from the AI assistant you already use. The saved page fills the screen and comments live on it, in the web library and in the Chrome extension alike. Claude, ChatGPT and Gemini CLI can connect at the same time, read a saved page with its discussion, and reply under each comment.
 
 | Start here | What you can do |
 |---|---|
-| [Web library](https://web-comments-rysl.onrender.com/library) | Import public URLs, reopen private snapshots, and annotate in the browser. |
-| [Playground](https://web-comments-rysl.onrender.com/playground) | Try passage comments on a sample article, compare the side panel, or sign in to save comments. |
-| [Chrome download](https://web-comments-rysl.onrender.com/downloads/chrome-extension.zip) | Annotate the page you are currently viewing, including pages you can access in your signed-in browser. |
+| [Web library](https://web-comments-rysl.onrender.com/library) | Import public URLs and PDFs, then comment on the saved copy. |
+| [Playground](https://web-comments-rysl.onrender.com/playground) | Try commenting on a sample article, and browse every shared UI component. |
+| [Chrome download](https://web-comments-rysl.onrender.com/downloads/chrome-extension.zip) | Comment on the page you are viewing, including pages you can access in your signed-in browser. |
 
-## Save a document and start a thread
+## Save a document and comment on it
 
 1. Open the library and sign in with your Web Comments email and password. For a new account, enter the six-digit code from your confirmation email on the signup page.
-2. Paste a public article or direct PDF URL into **Import a link** and click **Import**. Your saved documents appear on the left. Articles open in their saved layout. PDFs open with selectable text when the PDF contains a text layer.
-3. Select a passage in the middle and click **Comment on selection** on the right. Write a comment and click **Post comment**. Click a thread’s quotation to jump to its passage. Use **Reply** to continue the discussion or **Resolve** to close the thread.
-4. Use **Copy link** for the saved Web Comments page or **Copy ID** for its identifier. Both actions save the displayed document version. Page links and IDs require access to the account’s data.
+2. Point at the small tab on the left edge of the screen to open **Your documents**. Click **Import a link**, paste a public article or direct PDF URL, and press Enter. The new document appears at the top with a spinner while it saves, then opens. Articles open in their saved layout, edge to edge. PDFs open with selectable text when the PDF contains a text layer.
+3. Select a passage and click **Comment**, or press **C**. Type and press Enter. The passage stays highlighted with a small marker beside it. Click the marker or the highlight to reopen the thread.
+4. Every comment asks for an AI reply by default, shown as **AI will reply here next time** under the last message. Click × to skip it for that thread, or **Ask AI to reply** to ask again. When an assistant replies, its name and mark appear on the reply, with **Open chat** when it shared a link to its conversation.
+5. Click **Resolve** on the first message, or press **E**, to close a thread and remove its highlight. Esc or clicking away closes the card.
 
-To remove a source, right-click its entry under **Your documents**, touch and hold it on a phone, or choose **Remove** beside its title. Confirm **Remove source**. Importing the same URL again brings its comments back.
+The top-right **Live page** opens the original URL, and **Share** copies the saved page's link. The bottom-right pill shows how many threads the page has and steps through them.
+
+Each document in the drawer shows at most one status, with no numbers:
+
+| Status | Meaning |
+|---|---|
+| Red dot | Part of the page didn't save. **Save a fresh copy** retries. |
+| Gray spinner | The document is saving. |
+| Green dot, bold title | An AI reply you haven't opened yet. |
+| Yellow dot | A comment is waiting for an AI reply. |
+| Yellow spinner | An assistant has picked up the comments and is writing. |
+
+Hover a document and click ⋯, or right-click it, for **Open live page**, **Copy share link**, **Rename**, **Save a fresh copy** and **Remove from library**. Removing asks first. Importing the same URL again brings its comments back. Save a fresh copy re-captures the page and keeps its threads.
 
 The library saves a private copy of each article’s layout, with the publisher’s markup, styles, fonts, images, and supported MP4 videos, or a private copy of the PDF. If the layout cannot be shown, the library shows the article’s saved text, and comments stay attached. Press play or seek using the video’s native controls. The Library loads its private copy when you scroll near the player. A figure that the publisher draws on a canvas with an inline script plays in the saved layout: the library runs only that figure's script in a separate sandboxed frame with no network access, laid over the figure. Other canvases show a placeholder that links to the original. Embedded players and streaming playlists still need the original page. Import an older source again to capture newly supported media. Public import can fail when a site requires a browser login, loads the article with JavaScript, or restricts automated downloads.
 
 ## Try the playground
 
-The sample article opens with **In-page** comments. Select text or click **Select a sample passage**, then **+ Comment**. Click a highlight or a numbered marker to open its thread. **Comments** lists all threads, including resolved ones. Add `@AI` to a comment and click **Preview replies** to see a sample answer.
+Click **Select a sample passage**, then **Comment** or C. Post a comment, then click **Preview replies** to see a sample reply from Claude. Sample comments clear on reload.
 
-Choose **Side panel** to compare the same discussion in the other layout. **Open as PDF** opens the sample PDF with its own discussion. Sample comments clear on reload. **My account** saves comments for your account across visits.
-
-Run `npm run test:playground` to exercise both layouts, sample replies, PDF switching, and signed-in persistence in Chromium. Set `CHROMIUM_PATH` to use an installed browser and `PLAYGROUND_SCREENSHOTS` to save desktop and narrow screenshots. The default account backend is a local fixture. Set `INLINE_EVAL_SUPABASE_URL` and `INLINE_EVAL_PUBLISHABLE_KEY` to test against a migrated local Supabase with auto-confirmed email signups.
+Below the sample, **Components** shows every shared UI component in every state. Run `npm run test:playground` to exercise the comment flow in Chromium and compare each component with its saved screenshot in `tests/fixtures/gallery/`. Set `CHROMIUM_PATH` to use an installed browser and `PLAYGROUND_SCREENSHOTS` to save screenshots and any changed components. After an intended visual change, run `UPDATE_GALLERY=1 npm run test:playground` and commit the new screenshots. The saved screenshots come from the cloud Chromium build, so font rendering on another machine can differ.
 
 ## Annotate in Chrome
 
@@ -37,21 +48,54 @@ Managed Chrome installations may block unpacked extensions. The web library work
 
 ### Comment directly on a webpage
 
-With extension 1.6 or later, right-click the extension’s toolbar icon and choose **Use in-page comments**. Select a passage and click **+ Comment**. Posting opens the thread beside the passage. Click a highlight or its numbered marker to read and reply. **Comments** opens the page’s thread list, including resolved threads and passages the site has since removed.
+Right-click the extension’s toolbar icon and choose **Use in-page comments**. Select a passage and click **Comment**, or press C. The thread card is the same one the library uses, and it opens beside the passage. Click a highlight or its marker to read and reply.
 
 Clicking the toolbar icon toggles annotations on the current tab. The toolbar menu remembers your choice of interface. **Alt+Shift+C** toggles in-page comments directly. Chrome lets you change this shortcut at `chrome://extensions/shortcuts`. Both interfaces share your account and discussions for the same URL.
 
 This mode works on selectable text in the top-level webpage. Use the Chrome side panel and PDF viewer for PDFs. Embedded documents, canvas text and browser-internal pages have different selection or extension-access rules.
 
-Screenshots from the reward-hacking article show the thread in the margin on a wide screen and below the quote on a narrow screen. [Desktop screenshot](docs/in-page-comments/reward-desktop.png) · [Narrow screenshot](docs/in-page-comments/reward-narrow.png)
+## Ask an AI assistant to reply
 
-## Ask ChatGPT to review a saved page
+1. Comment as usual. Each comment waits for an AI reply unless you skipped it.
+2. In Claude, ChatGPT or Gemini CLI with Web Comments connected, paste the page's share link, or just ask it to reply to your Web Comments. Without a link, the assistant lists the pages with waiting comments.
+3. The assistant reads the saved page and its threads, marks the threads it is answering (the drawer shows a yellow spinner), and posts its replies together. Each reply shows the assistant's name.
 
-1. Post a comment containing `@AI`, for example `@AI How does this section connect to the conclusion?`. The panel marks it **Awaiting AI**.
-2. Click **Copy link**. In a ChatGPT conversation with the Web Comments app enabled, paste the link. The MCP instructions treat a bare Web Comments link as a request to read the full saved document and discussion and reply to pending questions. Add a message to narrow the request. Clients that expose MCP prompts can choose **Review Web Comments**.
-3. If ChatGPT asks to approve the write, approve it. The answer appears as **AI reply** beneath its question in the original thread.
+The server lets any app that registers with the Supabase OAuth server connect, after you approve it on a consent page that names the app. The [setup guide](docs/setup.md#connect-ai-assistants) covers the server side.
 
-ChatGPT requires the [OAuth setup](docs/setup.md#connect-chatgpt) and a client with permission to use custom MCP apps and write tools. Posting `@AI` marks a pending question. Sending the link in ChatGPT starts the review.
+### Connect Claude
+
+1. In Claude, open **Customize > Connectors** and choose **Add custom connector**.
+2. Enter `https://web-comments-rysl.onrender.com/mcp` and keep the default, which registers automatically.
+3. Sign in to Web Comments on the consent page and click **Allow**.
+
+Free plans allow one custom connector. On Team and Enterprise, an Owner adds it. To stop Claude asking before each write, open the connector's tools and set **acknowledge_threads** and **post_replies** to **Always allow**.
+
+### Connect ChatGPT
+
+1. Turn on **Settings > Apps & Connectors > Advanced > Developer mode**. Developer mode and write tools depend on your plan and workspace.
+2. Create an app with the URL `https://web-comments-rysl.onrender.com/mcp` and OAuth authentication.
+3. Sign in to Web Comments on the consent page and click **Allow**.
+
+ChatGPT asks before every write and can remember the approval for the current conversation only. A review takes about two approvals: one to mark the threads, one to post all replies.
+
+### Connect Gemini CLI
+
+Add the server to `~/.gemini/settings.json`:
+
+```json
+{
+  "mcpServers": {
+    "web-comments": {
+      "httpUrl": "https://web-comments-rysl.onrender.com/mcp",
+      "trust": true
+    }
+  }
+}
+```
+
+Run `/mcp auth web-comments` and approve the consent page. `"trust": true` skips the confirmation before each tool call. Leave it out to confirm every call. The Gemini web and mobile apps can't add custom connectors.
+
+These steps follow each provider's documentation as of December 1, 2026 and have not yet been run end to end against the hosted app. `npm run mcp:check` confirms that the hosted server and Supabase advertise what these clients need.
 
 ## Build and validate
 
@@ -65,7 +109,7 @@ npm test
 
 `npm test` builds the service, website, and extension before running the local tests. The tests require no hosted accounts. See the setup guide to run the sample playground, connect a development Supabase project, or configure a hosted deployment.
 
-- [Setup and operations](docs/setup.md) covers local development, Supabase Auth and Storage, Render, ChatGPT, and smoke tests.
+- [Setup and operations](docs/setup.md) covers local development, Supabase Auth and Storage, Render, AI assistant connections, and smoke tests.
 - [Architecture](docs/architecture.md) maps code entry points, snapshot storage, account boundaries, and MCP tool behavior.
 - [Agent handoff](AGENTS.md) gives the first steps and verification checklist for the next agent working in this repo.
 
@@ -80,7 +124,7 @@ npm run import:preview -- --screenshot --browser /path/to/chromium --focus 'figu
 
 Open `dist/import-previews/index.html` for the pages, screenshots, and measurements. Choose a separate directory with `--out` to keep screenshots from earlier runs. To replay a fixed capture offline, pass `--source captured.html --assets directory` with the original URL. Organize captured resources as `directory/hostname/path/to/file`. The older `--images directory` option also accepts a flat folder of same-site images.
 
-Run `npm run test:archive` for the browser integration test. Set `CHROMIUM_PATH` to Chrome or a Chromium build with H.264 playback. The test starts the built library with local account and Storage fixtures, plays and seeks a saved MP4, posts a passage comment, and checks the video and highlight after reopening. It also opens a version saved by the retired Reader and checks that its comments still highlight in the saved layout.
+Run `npm run test:archive` for the browser integration test. Set `CHROMIUM_PATH` to Chrome or a Chromium build with H.264 playback. The test starts the built library with local account and Storage fixtures, imports from the documents drawer, plays and seeks a saved MP4, posts a passage comment, and checks the video and highlight after reopening. It also opens a version saved by the retired Reader and checks that its comments still highlight in the saved layout, then renames and removes documents from the drawer by mouse, touch and keyboard.
 
 Run `npm run test:figures` to check a script-drawn canvas figure in the saved layout. Pass `-- --archive bundle.json --screenshot figure.png --selector '#figure-id'` to check a saved bundle.
 
@@ -125,7 +169,7 @@ The **Article import assets** GitHub Actions workflow runs the live cases when t
 
 ## Evaluate in-page comments
 
-The browser suite loads the unpacked extension into Chromium. It replays pinned copies of Jiaxin Wen’s reward-hacking article, PEP 8 and RFC 6266, then opens a test page with duplicate passages and a nested scroll area. It exercises posting, replying, reopening, resolving, layout changes and navigation. Each case produces a full-size screenshot and a narrow-viewport screenshot.
+The browser suite loads the unpacked extension into Chromium. It replays pinned copies of Jiaxin Wen’s reward-hacking article, PEP 8 and RFC 6266, then opens a test page with duplicate passages and a nested scroll area. It exercises posting, replying, reopening, resolving, layout changes and navigation with the shared thread card. Each case produces a full-size screenshot and a narrow-viewport screenshot.
 
 ```sh
 npx --no-install playwright-core install chromium
