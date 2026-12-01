@@ -23,7 +23,11 @@ const source=`<html><head><title>Counter</title><style>
 <script>(function(){var fig=document.getElementById('counter');var ctx=fig.querySelector('canvas').getContext('2d');var n=0;
 function draw(){n++;ctx.fillStyle='rgb('+(40+n%200)+',110,90)';ctx.fillRect(0,0,420,160);fig.querySelector('.counter-value').textContent=n;
 if(n===3){try{fetch('https://publication.example/beacon').catch(function(){});}catch(e){}}requestAnimationFrame(draw);}draw();})();</script>
-<p>Text after the figure.</p></article></body></html>`;
+<p>Text after the figure.</p>
+<figure id="late" class="counter-figure"><canvas width="420" height="120" style="display:none"></canvas></figure>
+<script>(function(){var c=document.querySelector('#late canvas');
+requestAnimationFrame(function(){c.getContext('2d').fillRect(0,0,420,120);c.style.display='block';});})();</script>
+<p>Text after the late figure.</p></article></body></html>`;
 
 const archive=values.archive?JSON.parse(await readFile(values.archive,'utf8')):
   (await articleSnapshots(source,url,async()=>null)).archive;
@@ -77,7 +81,7 @@ try {
   await slot.scrollIntoViewIfNeeded();
   const overlay=tab.locator('iframe.archive-figure').first();
   await overlay.waitFor({state:'visible'});
-  await tab.waitForFunction(()=>document.querySelector('iframe.archive-figure')?.style.visibility==='');
+  await tab.waitForFunction(()=>document.querySelector('iframe.archive-figure')?.style.opacity==='');
   await tab.waitForTimeout(300);
   const figure=tab.frameLocator('iframe.archive-figure').first();
   assert.equal(await figure.locator('body').evaluate(body=>body.ownerDocument.defaultView.origin),'null');
@@ -99,6 +103,14 @@ try {
   await tab.waitForTimeout(100);
   const [movedSlot,movedOverlay]=await Promise.all([slot.boundingBox(),overlay.boundingBox()]);
   assert.ok(Math.abs(movedSlot.y-movedOverlay.y)<=1,'the figure follows scrolling');
+  // A figure that draws nothing until its first animation frame still appears: its
+  // frame must keep rendering before it reports a size, so it is transparent, not hidden.
+  if (!values.archive) {
+    const late=saved.locator('#late');
+    await late.scrollIntoViewIfNeeded();
+    await tab.waitForFunction(()=>[...document.querySelectorAll('iframe.archive-figure')].filter(o=>o.style.opacity==='').length===2,null,{timeout:4000});
+    assert.equal(await late.locator('[data-wc-placeholder]').evaluate(node=>getComputedStyle(node).visibility),'hidden');
+  }
   assert.deepEqual(outside,[],'the figure frame made no network requests');
   if (values.screenshot) {
     if (values.selector) await saved.locator(values.selector).first().evaluate(node=>node.scrollIntoView({block:'center'}));

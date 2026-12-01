@@ -101,6 +101,15 @@
   {
     "url": "https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key",
     "headings": ["Plato’s Key"],
-    "scriptFigures": ["mx", "cx", "fig6", "ss"]
+    "scriptFigures": ["mx", "cx", "fig6", "ss"],
+    "visual": [
+      {"selector": "h1"},
+      {"selector": "#mx"},
+      {"selector": "#transfer"},
+      {"selector": "#cx"},
+      {"selector": "#fig5"},
+      {"selector": "#fig6"},
+      {"selector": "#ss"}
+    ]
   }
 ]
