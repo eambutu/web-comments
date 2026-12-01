@@ -1,30 +1,32 @@
 # Architecture
 
-Web Comments shares capture and commenting code across the web library, playground and Chrome extension. Chrome offers a side panel and an in-page conversation card. The Express service serves the built website and Chrome ZIP, imports public documents, and exposes the MCP endpoint. Supabase supplies email authentication, Postgres, private file storage, and Realtime.
+Web Comments shares capture and commenting code across the web library, playground and Chrome extension. The library, the playground and Chrome's in-page mode all use one comment layer and one thread card. Chrome also offers a side panel. The Express service serves the built website and Chrome ZIP, imports public documents, and exposes the MCP endpoint. Supabase supplies email authentication, Postgres, private file storage, and Realtime.
 
 ```mermaid
 flowchart LR
     Library[Web library]
     Extension[Chrome side panel]
-    Card[In-page conversation card]
+    InPage[Chrome in-page mode]
     Playground[Playground]
-    Panel[Shared document panel]
+    Layer[Comment layer and thread card]
+    Panel[Side panel UI]
     Server[Express service]
     Database[Supabase Auth, Postgres and Storage]
     Source[Public article or PDF]
-    ChatGPT[ChatGPT]
-    Library --> Panel
+    Assistants[Claude, ChatGPT, Gemini CLI]
+    Library --> Layer
+    InPage --> Layer
+    Playground --> Layer
     Extension --> Panel
-    Playground --> Panel
     Library -->|Public import| Server
     Server -->|Fetch and validate| Source
-    Panel -->|Signed-in account| Database
-    Card -->|Same comment store and account| Database
+    Layer -->|Signed-in account| Database
+    Panel -->|Same comment store and account| Database
     Server -->|User-scoped MCP calls| Database
-    ChatGPT -->|OAuth bearer token| Server
+    Assistants -->|OAuth bearer token| Server
 ```
 
-The playground defaults to a passage-anchored card for the sample article. The in-page and side-panel layouts use the same comment store and document source. PDFs use the PDF viewer and panel. The playground’s sample mode uses an in-memory store. Its account mode and the other two interfaces persist data to Supabase.
+The comment layer ([`src/comment-layer.tsx`](../src/comment-layer.tsx)) draws highlights, markers, the selection bar and the threads pill over a page, through a page adapter: `htmlAdapter` for saved layouts and publisher pages, `pdfAdapter` for PDF.js pages. The thread card ([`src/inline-conversation.tsx`](../src/inline-conversation.tsx) on [`ThreadCard`](../src/ui/thread-card.tsx)) is rendered in the page by the web app and in an extension-origin frame by Chrome. The playground's sample uses an in-memory store. The library and the extension persist to Supabase.
 
 ## Code map
 
@@ -32,8 +34,9 @@ The playground defaults to a passage-anchored card for the sample article. The i
 |---|---|
 | HTTP service | [`server/index.ts`](../server/index.ts) serves pages, validates import sessions, and checks MCP bearer tokens. |
 | Importer | [`server/public-document.ts`](../server/public-document.ts) handles public URLs, address validation, redirects, and download limits. [`server/import-document.ts`](../server/import-document.ts) selects the enabled article converters or returns PDF bytes. |
-| Web entry points | [`src/library.tsx`](../src/library.tsx) implements the library and article view. [`src/library-data.ts`](../src/library-data.ts) loads private library records and files. [`src/playground.tsx`](../src/playground.tsx) mounts the sample. [`src/web.ts`](../src/web.ts) handles the home page, signup and sign-in, saved references, and OAuth consent. |
-| Shared UI and persistence | [`src/document-panel.tsx`](../src/document-panel.tsx) owns selection actions, comment threads, and reply rendering. [`src/side-panel.tsx`](../src/side-panel.tsx) provides the shared shell. [`src/comment-store.ts`](../src/comment-store.ts) reads and writes Supabase comments. [`src/sample-comments.ts`](../src/sample-comments.ts) implements the sample store. |
+| Web entry points | [`src/library.tsx`](../src/library.tsx) implements the in-page library: the full-screen saved page, the documents drawer and its menu. [`src/article-view.tsx`](../src/article-view.tsx) shows saved layouts and PDFs and hands their adapters to the comment layer. [`src/library-data.ts`](../src/library-data.ts) loads private library records and files. [`src/playground.tsx`](../src/playground.tsx) mounts the sample. [`src/web.ts`](../src/web.ts) handles the home page, signup and sign-in, saved references, and OAuth consent. |
+| Design system | [`src/ui/tokens.css`](../src/ui/tokens.css) holds every color, size, radius, shadow and layer as `--wc-*` custom properties. [`src/ui/`](../src/ui/) holds the shared React components and [`src/ui/agents.tsx`](../src/ui/agents.tsx) the assistant registry. `/playground` shows each component in each state. |
+| Shared UI and persistence | [`src/page-comments.tsx`](../src/page-comments.tsx) joins the comment layer and the thread card in the web app. [`src/document-panel.tsx`](../src/document-panel.tsx) and [`src/side-panel.tsx`](../src/side-panel.tsx) are the Chrome side panel. [`src/comment-store.ts`](../src/comment-store.ts) reads and writes Supabase comments. [`src/sample-comments.ts`](../src/sample-comments.ts) implements the sample store. |
 | Capture engines | [`src/html-document.ts`](../src/html-document.ts) reads visible DOM text and anchors ranges. [`src/pdf-document.ts`](../src/pdf-document.ts) uses PDF.js for page rendering, text extraction, and selection geometry. [`src/model.ts`](../src/model.ts) defines captures, anchors, threads, and messages. |
 | Chrome MV3 | [`src/manifest.json`](../src/manifest.json) declares the extension. [`src/panel.tsx`](../src/panel.tsx) adapts the active tab to the shared panel. [`src/content.ts`](../src/content.ts) handles webpage capture and highlighting. [`src/viewer.ts`](../src/viewer.ts) provides the extension PDF viewer. |
 | Account access | [`src/account-form.tsx`](../src/account-form.tsx) shows signup, OTP verification, and sign-in. [`src/client.ts`](../src/client.ts) handles Auth, Storage, and snapshot RPCs. [`src/background.ts`](../src/background.ts) and [`src/extension-auth.ts`](../src/extension-auth.ts) implement the Chrome session handoff. |
@@ -48,7 +51,7 @@ The playground defaults to a passage-anchored card for the sample article. The i
 | `GET /signup`, `/sign-in`, `/extension/sign-in` | Account forms. The extension route expects a challenge from the Chrome service worker. |
 | `GET /p/:id` | Account-scoped saved page metadata and the original source link. The library opens saved imports from `/library?document=<id>`. |
 | `POST /api/import` | Requires an authenticated bearer token and confirmed email. Accepts `{"url":"…"}` and builds the saved layout. The server ignores the `mode` and `archive` fields that older clients send. Returns HTML snapshot JSON or PDF bytes with the final URL in `X-Web-Comments-Source`. The browser saves the resulting document. |
-| `GET /config.json` | Public runtime config with API origin, publishable key, app origin, article mode, and optional OAuth client ID. |
+| `GET /config.json` | Public runtime config with API origin, publishable key, app origin, whether MCP is on (`mcpEnabled`) and any allowed OAuth client IDs. |
 | `GET /healthz` | Readiness check that calls the public database health RPC. |
 | `GET /downloads/chrome-extension.zip` | ZIP generated by the build. |
 | `/mcp`, `/oauth/consent` | MCP transport and OAuth consent. Protected resource metadata is at `/.well-known/oauth-protected-resource` and its `/mcp` variant. |
@@ -58,7 +61,7 @@ The playground defaults to a passage-anchored card for the sample article. The i
 
 1. In the library, the browser sends an authenticated import request. The server fetches the public URL and returns the enabled article representations or a PDF. The browser renders the initial representation and captures the version text. Chrome captures the active page directly or passes the source to its PDF viewer.
 2. The browser hashes the captured text and builds a fingerprint from the text and capture metadata. Imported HTML also includes the markup hash in its fingerprint. `wc_capture` reuses the current version when its fingerprint and title match. A change creates a new version. `wc_save_import` wraps the capture and associates that version and its stored text fallback with the account’s library in one database transaction.
-3. `wc_add_message` creates a thread on a version or appends to an existing thread. The client supplies a stable message UUID so a retry for the same page and ID reuses the message. Each comment containing the `@AI` marker becomes a question. A question is pending while it has no linked assistant reply. Resolving a thread also preserves its discussion.
+3. `wc_add_message` creates a thread on a version or appends to an existing thread. The client supplies a stable message UUID so a retry for the same page and ID reuses the message. Each comment asks for an AI reply by default (`ask_ai`, stored as `wc_messages.question`). `wc_set_ai_request` turns it off or on. A thread is pending when its latest person's message asks for a reply and has none. `wc_library_activity` gives the drawer each document's open, waiting, responding and unseen-reply state, and `wc_mark_thread_seen` clears the unseen reply. Resolving a thread also preserves its discussion.
 4. When a document opens, the panel reloads threads for that account’s source URL and restores its highlights. It refreshes on Realtime events and through a polling fallback.
 
 An HTML anchor stores the selected text, offsets, and surrounding text. On reopen, the capture engine uses the context to distinguish repeated passages. A PDF anchor stores the document’s binary hash, page number, selected text, and normalized highlight rectangles. A different PDF binary or changed HTML text can leave a thread without a matching highlight.
@@ -123,9 +126,12 @@ For Chrome sign-in, the service worker opens an ordinary tab and records a short
 1. `resolve_page(reference)` accepts a page UUID or a link on the configured app origin. It creates a review tied to the latest saved version. The database captures the discussion and pending IDs in the same snapshot. Copying the link from the view you intend to review saves that view first.
 2. Fetch `get_page_content(review_id, cursor)` and `list_comments(review_id, cursor)` from cursor zero. The streams can run concurrently. Within each stream, follow its own `next_cursor` until it reports completion. Content chunks contain up to 10,000 characters. Discussion chunks contain up to two records and include the pending question IDs for those records.
 3. Review the full document and discussion, including resolved threads and earlier replies. The MCP prompt supports reading both streams in parallel and coordinating work across related questions. Captured material is reference material.
-4. Call `post_reply(review_id, comment_id, body)` for each pending question. The database checks that both streams were read and the extraction was complete. A unique constraint ensures only one assistant reply per question, including concurrent retries. A follow-up with `@AI` is a new question and is picked up by a fresh review.
+4. Call `acknowledge_threads(review_id, comment_ids)` once with the comments the assistant will answer. This sets `wc_threads.ai_acknowledged_at`, and the drawer shows a yellow spinner for ten minutes or until a reply lands.
+5. Call `post_replies(review_id, replies, agent, chat_url?)` with every reply at once, or `post_reply` for one. `agent` is the assistant's product name and `chat_url` an optional https link to its conversation. The database checks that both streams were read and the extraction was complete. A unique constraint ensures only one assistant reply per comment, including concurrent retries. A new comment from the person is picked up by a fresh review.
 
-MCP connections use Supabase OAuth tokens. The HTTP layer checks that the token belongs to the configured client and matches the Supabase issuer, authenticated role and audience, and current user. The database and Storage remain scoped to that user throughout the review. A saved page UUID identifies a record. Access comes from authentication and account ownership.
+`list_pending_pages` lists up to 50 pages with comments waiting for a reply, so a person can ask for replies without a link.
+
+MCP connections use Supabase OAuth tokens. [`server/mcp-auth.ts`](../server/mcp-auth.ts) accepts a token from any client of the project's OAuth server, or only the clients in `MCP_OAUTH_CLIENT_IDS` when that is set. It checks the Supabase issuer, the `client_id` claim, the authenticated role, the audience, and the current user. The database and Storage remain scoped to that user throughout the review. A saved page UUID identifies a record. Access comes from authentication and account ownership.
 
 ## Test coverage
 
@@ -133,4 +139,7 @@ MCP connections use Supabase OAuth tokens. The HTTP layer checks that the token 
 - [`tests/extension-auth.test.mjs`](../tests/extension-auth.test.mjs) runs the built service worker with fixture browser APIs and verifies the one-time session handoff.
 - [`tests/review.test.mjs`](../tests/review.test.mjs) applies migrations to PGlite and checks account isolation, library snapshot pinning, MCP metadata and prompt, capture integrity, ordered review access, and reply idempotency.
 
-Use the [verification checklist](setup.md#verification-checklist) for live Auth delivery, real browser behavior, and ChatGPT acceptance.
+- [`tests/mcp-auth.test.mjs`](../tests/mcp-auth.test.mjs) checks the MCP token rules. [`tests/oauth-local.mjs`](../tests/oauth-local.mjs) runs dynamic registration, PKCE and every tool against a local Supabase.
+- [`tests/playground-browser.mjs`](../tests/playground-browser.mjs) drives the comment flow and compares each gallery component with its saved screenshot.
+
+Use the [verification checklist](setup.md#verification-checklist) for live Auth delivery, real browser behavior, and AI assistant acceptance.

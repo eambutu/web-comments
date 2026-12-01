@@ -52,7 +52,7 @@ export async function evalBackend() {
       if (prior) return json(prior.thread_id);
       const id=args.thread??randomUUID();
       if (!args.thread) threads.push({id,page_id:args.page,version_id:args.version,anchor:args.selection,resolved:false});
-      messages.push({id:args.message_id,thread_id:id,page_id:args.page,body:args.message,role:'user',question:false});
+      messages.push({id:args.message_id,thread_id:id,page_id:args.page,body:args.message,role:'user',question:args.ask_ai!==false});
       return json(id);
     }
     if (route==='rpc/wc_set_resolved') {
@@ -60,6 +60,12 @@ export async function evalBackend() {
       if (!thread) return json({message:'Thread missing'},404);
       thread.resolved=args.state;return json(null);
     }
+    if (route==='rpc/wc_set_ai_request') {
+      const message=messages.find(m=>m.id===args.message && m.role==='user');
+      if (!message) return json({message:'Message missing'},404);
+      message.question=args.state;return json(null);
+    }
+    if (route==='rpc/wc_mark_thread_seen') return json(null);
     return json({message:'Unexpected fixture request '+route},404);
   });
   server.listen(0,'127.0.0.1');await once(server,'listening');

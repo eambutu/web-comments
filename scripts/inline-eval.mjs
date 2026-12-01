@@ -143,6 +143,12 @@ async function control(cdp,selector) {
   return {x:(x+right)/2,y:(y+bottom)/2};
 }
 
+// Esc in the card closes it, as clicking away does.
+async function closeCard(frame) {
+  await frame.locator('body').press('Escape');
+  await frame.frameElement().then(element=>element.waitForElementState('hidden'));
+}
+
 async function evaluatePage(page,cdp,setup,item,result,index) {
   await page.goto(item.url,{waitUntil:'domcontentloaded'});
   // Restore a tab explicitly enabled by the user. This uses the normal worker
@@ -156,8 +162,8 @@ async function evaluatePage(page,cdp,setup,item,result,index) {
   const frame=()=>page.frames().find(f=>f.url().startsWith('chrome-extension:') && f.url().includes('/inline.html#'));
   await page.waitForSelector('[data-web-comments-overlay]',{state:'attached'});
   const card=frame()??await page.waitForEvent('framenavigated',{predicate:f=>f.url().includes('/inline.html#')});
-  await card.getByText('Select a passage and choose',{exact:false}).waitFor();
-  await clickInCard(card,'Close conversation');
+  // Nothing opens until a passage is selected.
+  assert.equal(await (await card.frameElement()).isVisible(),false);
   async function click(selector) {
     let point;
     for (let i=0;i<35 && !point;i++) {
@@ -167,25 +173,26 @@ async function evaluatePage(page,cdp,setup,item,result,index) {
     assert.ok(point,'Expected visible '+selector);await page.mouse.click(point.x,point.y);
   }
   await selectQuote(page,item.selector,item.quote);
-  await click('.add');
-  const editor=card.getByRole('textbox',{name:'New comment'});
+  await click('.wc-selection-bar button');
+  const editor=card.getByRole('textbox',{name:'Comment'});
   await editor.waitFor();
-  assert.equal(await card.locator('blockquote').textContent(),item.quote);
+  assert.equal(await card.locator('blockquote').count(),0);
   const body=item.comment??'Evaluation note for '+item.name;
   const reply=item.reply??'Follow-up on this passage.';
   await editor.fill(body);
-  await clickInCard(card,'Post comment');
-  await card.locator('.message').getByText(body,{exact:true}).waitFor();
+  await editor.press('Enter');
+  await card.locator('.wc-message').getByText(body,{exact:true}).waitFor();
+  await card.getByText('AI will reply here next time').waitFor();
   await card.getByLabel('Reply',{exact:true}).fill(reply);
-  await clickInCard(card,'Post reply');
-  await card.locator('.message').getByText(reply,{exact:true}).waitFor();
+  await card.getByLabel('Reply',{exact:true}).press('Enter');
+  await card.locator('.wc-message').getByText(reply,{exact:true}).waitFor();
   assert.equal(await card.getByLabel('Reply',{exact:true}).inputValue(),'');
   result.checks.push('select, post and reply');
   await page.waitForFunction(quote=>[...(CSS.highlights.get('web-comments-inline')??[])].some(r=>r.toString()===quote),item.quote);
   assert.equal(await page.locator('body').innerText().then(s=>s.includes(body)),false);
   const frameBounds=await (await card.frameElement()).boundingBox();
   const passage=await page.evaluate(()=>[...CSS.highlights.get('web-comments-inline')][0].getBoundingClientRect().toJSON());
-  assert.ok(frameBounds && frameBounds.width<=322 && frameBounds.height<800);
+  assert.ok(frameBounds && frameBounds.width<=350 && frameBounds.height<800);
   assert.ok(Math.abs(frameBounds.y-passage.y)<frameBounds.height+80,'Conversation should be near its passage');
   result.checks.push('anchored card and highlight');
   const screenshot=async suffix=>{
@@ -201,12 +208,11 @@ async function evaluatePage(page,cdp,setup,item,result,index) {
   await page.setViewportSize({width:1360,height:850});
   await page.reload();
   const reopened=page.frame({url:/chrome-extension:.*\/inline.html/})??await page.waitForEvent('framenavigated',{predicate:f=>f.url().includes('/inline.html#')});
-  await clickInCard(reopened,'Close conversation');
   await selectQuote(page,item.selector,item.quote);
   await page.evaluate(()=>document.getSelection().removeAllRanges());
-  await click('.marker');
+  await click('.wc-marker');
   await reopened.getByText(body,{exact:true}).waitFor();
-  await clickInCard(reopened,'Close conversation');
+  await closeCard(reopened);
   const point=await page.evaluate(()=>{
     const range=[...CSS.highlights.get('web-comments-inline')][0];
     for (const rect of range.getClientRects()) {
@@ -222,7 +228,7 @@ async function evaluatePage(page,cdp,setup,item,result,index) {
   await reopened.getByText(body,{exact:true}).waitFor();
   result.checks.push('reload, open from marker and from highlighted text');
   if (item.stress) {
-    await clickInCard(reopened,'Close conversation');
+    await closeCard(reopened);
     await page.evaluate(()=>{
       const target=document.querySelector('#target');
       target.innerHTML='Second example includes <b>the  same passage</b> beside the intended result.';
@@ -231,33 +237,30 @@ async function evaluatePage(page,cdp,setup,item,result,index) {
     await page.locator('#scroller').evaluate(node=>{node.scrollTop=0;});
     await page.waitForFunction(()=>document.querySelector('#target').getBoundingClientRect().top>document.querySelector('#scroller').getBoundingClientRect().bottom);
     await new Promise(resolve=>setTimeout(resolve,160));
-    assert.equal(await control(cdp,'.marker'),null);
+    assert.equal(await control(cdp,'.wc-marker'),null);
     await page.locator('#target').scrollIntoViewIfNeeded();
-    await click('.marker');await reopened.getByText(body,{exact:true}).waitFor();
+    await click('.wc-marker');await reopened.getByText(body,{exact:true}).waitFor();
     // Keep the decoy. Losing the selected occurrence must leave its thread unmatched.
     await page.locator('#target').evaluate(node=>node.replaceChildren(document.createTextNode('This passage has been removed.')));
     await reopened.getByText('The original passage could not be located.').waitFor();
-    assert.equal(await control(cdp,'.marker'),null);
+    assert.equal(await control(cdp,'.wc-marker'),null);
     result.checks.push('duplicate quote, DOM replacement, scroll clipping, missing passage');
   }
-  await clickInCard(reopened,'Resolve thread');
-  await reopened.getByRole('button',{name:'Reopen thread'}).waitFor();
-  assert.equal(await control(cdp,'.marker'),null);
-  await clickInCard(reopened,'Reopen thread');
-  await reopened.getByRole('button',{name:'Resolve thread'}).waitFor();
-  result.checks.push('resolve and reopen');
+  // Resolve closes the card and removes the highlight and marker.
+  await clickInCard(reopened,'Resolve');
+  await page.waitForFunction(()=>(CSS.highlights.get('web-comments-inline')?.size??0)===0);
+  assert.equal(await control(cdp,'.wc-marker'),null);
+  await (await reopened.frameElement()).waitForElementState('hidden');
+  result.checks.push('resolve');
   if (item.stress) {
-    await clickInCard(reopened,'Close conversation');
     await selectQuote(page,'#editable','Editable sample');
     await page.waitForFunction(()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(()=>ok(true)))));
-    assert.equal(await control(cdp,'.add'),null);
+    assert.equal(await control(cdp,'.wc-selection-bar button'),null);
     const previous=reopened.url();
     const nextCard=page.waitForEvent('framenavigated',{predicate:f=>f.url().includes('/inline.html#') && f.url()!==previous});
     await page.evaluate(()=>{history.pushState({},'', '/another-article');});
-    const next=await nextCard;
-    await next.getByText('Select a passage and choose',{exact:false}).waitFor();
-    assert.equal(await next.getByRole('button',{name:item.quote}).count(),0);
-    assert.equal(await control(cdp,'.marker'),null);
+    await nextCard;
+    assert.equal(await control(cdp,'.wc-marker'),null);
     assert.equal(await page.evaluate(()=>CSS.highlights.get('web-comments-inline')?.size??0),0);
     result.checks.push('editable fields, single-page navigation');
   }

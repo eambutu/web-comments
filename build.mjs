@@ -7,16 +7,21 @@ const define = {DEFAULT_WEB_COMMENTS_ORIGIN:JSON.stringify(publicAddress ? new U
 
 await rm('dist', {recursive:true,force:true});
 await mkdir('dist/extension', {recursive:true});
+// `import css from './ui/ui.css?text'` gives a stylesheet as a string, for shadow roots.
+const cssText={name:'css-text',setup(build) {
+  build.onResolve({filter:/\.css\?text$/},args=>({path:new URL(args.path.slice(0,-5),'file://'+args.resolveDir+'/').pathname,namespace:'css-text'}));
+  build.onLoad({filter:/.*/,namespace:'css-text'},async args=>({contents:'export default '+JSON.stringify(await readFile(args.path,'utf8')),loader:'js'}));
+}};
 const bundle = (entryPoints, outdir, options={}) => build({
   entryPoints,outdir,bundle:true,target:'chrome120',loader:{'.woff':'file','.woff2':'file','.ttf':'file'},
-  logLevel:'warning',...options,
+  logLevel:'warning',plugins:[cssText],...options,
 });
 await Promise.all([
   bundle(['src/background.ts','src/content.ts'],'dist/extension',{format:'iife',define}),
   bundle(['src/panel.tsx','src/inline.tsx','src/viewer.ts'],'dist/extension',{format:'esm',define}),
   bundle(['src/web.ts','src/playground.tsx','src/library.tsx'],'dist/web/assets',{format:'esm',define,splitting:true}),
   bundle(['server/index.ts'],'dist',{target:'node22',platform:'node',format:'esm',packages:'external',entryNames:'server'}),
-  bundle(['server/review.ts','server/import-document.ts'],'dist',{target:'node22',platform:'node',format:'esm',packages:'external'}),
+  bundle(['server/review.ts','server/import-document.ts','server/mcp-auth.ts'],'dist',{target:'node22',platform:'node',format:'esm',packages:'external'}),
   cp('node_modules/pdfjs-dist/build/pdf.worker.mjs','dist/extension/pdf.worker.mjs'),
   cp('node_modules/pdfjs-dist/cmaps','dist/extension/cmaps',{recursive:true}),
   cp('node_modules/pdfjs-dist/standard_fonts','dist/extension/standard_fonts',{recursive:true}),
@@ -35,7 +40,6 @@ await Promise.all([
   cp('node_modules/pdfjs-dist/cmaps','dist/web/assets/cmaps',{recursive:true}),
   cp('node_modules/pdfjs-dist/standard_fonts','dist/web/assets/standard_fonts',{recursive:true}),
   cp('node_modules/pdfjs-dist/LICENSE','dist/web/assets/PDFJS-LICENSE'),
-  cp('src/styles.css','dist/web/assets/styles.css'),
 ]);
 
 const extensionFiles = await readdir('dist/extension',{recursive:true,withFileTypes:true});

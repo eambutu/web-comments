@@ -142,24 +142,27 @@ export function pdfDocument({source,assets,status,pages,onTitle,deriveTitle=fals
     }
   }
 
+  // The anchor for a selection inside one page's text layer, as fractions of the page box.
+  function anchorFor(range:Range):PDFAnchor|null {
+    if (!documentData) return null;
+    const pageFor = (node:Node) => (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('.sheet');
+    const sheet = pageFor(range.startContainer);
+    const exact = range.toString();
+    if (!sheet || !pages.contains(sheet) || sheet !== pageFor(range.endContainer) || !exact.trim() || exact.length > 6000) return null;
+    const box = sheet.getBoundingClientRect();
+    const rects = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0).map(rect => ({
+      x:(rect.left-box.left)/box.width,y:(rect.top-box.top)/box.height,w:rect.width/box.width,h:rect.height/box.height,
+    }));
+    if (!rects.length || rects.length > 150) return null;
+    return {kind:'pdf',exact,page:Number(sheet.dataset.page),binaryHash:documentData.capture.binaryHash!,rects};
+  }
   function select() {
     const active = getSelection();
     if (!active || active.isCollapsed || !active.rangeCount || !documentData) {
       if (document.hasFocus()) selection = null;
       return;
     }
-    selection = null;
-    const range = active.getRangeAt(0);
-    const pageFor = (node:Node) => (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('.sheet');
-    const sheet = pageFor(range.startContainer);
-    const exact = active.toString();
-    if (!sheet || sheet !== pageFor(range.endContainer) || !exact.trim() || exact.length > 6000) return;
-    const box = sheet.getBoundingClientRect();
-    const rects = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0).map(rect => ({
-      x:(rect.left-box.left)/box.width,y:(rect.top-box.top)/box.height,w:rect.width/box.width,h:rect.height/box.height,
-    }));
-    if (!rects.length || rects.length > 150) return;
-    selection = {kind:'pdf',exact,page:Number(sheet.dataset.page),binaryHash:documentData.capture.binaryHash!,rects};
+    selection = anchorFor(active.getRangeAt(0));
   }
 
   document.addEventListener('selectionchange',select);
@@ -170,6 +173,12 @@ export function pdfDocument({source,assets,status,pages,onTitle,deriveTitle=fals
       if (!documentData) throw new Error('Open a PDF in the viewer first.');
       return {bytes:documentData.bytes,capture:{...documentData.capture,anchor:selection}};
     },
+    // A capture for one range, for the in-page comment layer.
+    captureRange(range:Range):Capture|null {
+      const anchor=anchorFor(range);
+      return documentData && anchor ? {...documentData.capture,anchor} : null;
+    },
+    binaryHash:()=>documentData?.capture.binaryHash,
     dispose() {
       operation++;
       document.removeEventListener('selectionchange',select);

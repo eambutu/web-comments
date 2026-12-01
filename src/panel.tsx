@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import './ui/tokens.css';
 import './styles.css';
 import { errorText } from './client';
 import { ExtensionAccount } from './extension-account';

@@ -6,8 +6,10 @@ export type SavedPage = {page_id:string;version_id:string};
 export type CommentStore = {
   read(source:string):Promise<{threads:Thread[];messages:Message[]}>;
   save(capture:Capture):Promise<SavedPage>;
-  add(input:{source:string;page?:SavedPage;thread:string|null;anchor?:Anchor|null;body:string;id:string}):Promise<void>;
+  add(input:{source:string;page?:SavedPage;thread:string|null;anchor?:Anchor|null;body:string;id:string;askAi?:boolean}):Promise<void>;
   resolve(thread:string,state:boolean):Promise<void>;
+  setAiRequest(message:string,state:boolean):Promise<void>;
+  markSeen?(thread:string):Promise<void>;
   subscribe?(refresh:()=>void):() => void;
   previewReplies?():Promise<void>;
 };
@@ -34,7 +36,7 @@ export function savedComments(db:SupabaseClient, account:string):CommentStore {
       return {threads,messages};
     },
     save:capture => saveCapture(db,account,capture),
-    async add({source,page,thread,anchor,body,id}) {
+    async add({source,page,thread,anchor,body,id,askAi=true}) {
       if (thread) {
         const {data,error} = await db.from('wc_pages').select('id,latest_version').eq('source_url',source).single();
         if (error) throw error;
@@ -42,12 +44,20 @@ export function savedComments(db:SupabaseClient, account:string):CommentStore {
       }
       if (!page) throw new Error('Save a selection first.');
       const {error} = await db.rpc('wc_add_message',{
-        page:page.page_id,version:page.version_id,thread,selection:thread ? null : anchor,message:body,message_id:id,
+        page:page.page_id,version:page.version_id,thread,selection:thread ? null : anchor,message:body,message_id:id,ask_ai:askAi,
       });
       if (error) throw error;
     },
     async resolve(thread,state) {
       const {error} = await db.rpc('wc_set_resolved',{thread,state});
+      if (error) throw error;
+    },
+    async setAiRequest(message,state) {
+      const {error} = await db.rpc('wc_set_ai_request',{message,state});
+      if (error) throw error;
+    },
+    async markSeen(thread) {
+      const {error} = await db.rpc('wc_mark_thread_seen',{thread});
       if (error) throw error;
     },
     subscribe(refresh) {

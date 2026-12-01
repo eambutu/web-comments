@@ -16,9 +16,12 @@
     "test:frame": "npm run build && node tests/frame-browser.mjs",
     "test:visual": "npm run build && node tests/visual-browser.mjs",
     "test:playground": "npm run build && node tests/playground-browser.mjs",
-    "eval:inline": "npm run build && node scripts/inline-eval.mjs"
+    "eval:inline": "npm run build && node scripts/inline-eval.mjs",
+    "test:oauth": "npm run build && node tests/oauth-local.mjs",
+    "mcp:check": "node scripts/mcp-check.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.0",
     "@modelcontextprotocol/sdk": "^1.27.1",
     "@supabase/supabase-js": "^2.99.0",
     "dompurify": "3.5.0",

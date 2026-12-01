@@ -10,7 +10,8 @@ export type Config = {
   supabaseUrl:string;
   publishableKey:string;
   origin:string;
-  clientId:string|null;
+  mcpEnabled?:boolean;
+  mcpClientIds?:string[]|null;
 };
 export async function loadConfig(address:string):Promise<Config> {
   const origin = new URL(address).origin;

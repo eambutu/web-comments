@@ -1,16 +1,25 @@
-import React, { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js';
 import { AccountForm } from './account-form';
+import { ArticleView, PdfView, type ReadyPage } from './article-view';
 import { errorText, loadConfig, saveCapture, type Config } from './client';
 import { savedComments } from './comment-store';
-import { DocumentPanel, type DocumentView } from './document-panel';
-import { ArticleView } from './article-view';
-import { fetchSnapshot, listLibrary, loadSnapshot, removeLibraryEntry, saveLibrarySnapshot, type Entry, type Snapshot } from './library-data';
-import { LibrarySource, RemoveSourceDialog } from './library-source';
-import { SidePanel } from './side-panel';
+import {
+  fetchSnapshot, libraryActivity, listLibrary, loadSnapshot, removeLibraryEntry, renameLibraryEntry, saveLibrarySnapshot,
+  type Activity, type Entry, type Snapshot,
+} from './library-data';
+import { RemoveSourceDialog } from './library-source';
+import type { Capture } from './model';
+import { PageComments } from './page-comments';
+import {
+  DocumentRow, ExternalIcon, HoverDrawer, InlineInput, LinkIcon, Menu, MenuDivider, MenuItem, OpenIcon, PencilIcon, PillButton,
+  PillGroup, PillLink, PlusIcon, RefreshIcon, TrashIcon, CloseIcon, IconButton, type Status,
+} from './ui';
+import '@fontsource-variable/inter';
+import './ui/tokens.css';
+import './ui/ui.css';
 import './content.css';
-import './styles.css';
 import './pdf-pages.css';
 import './library.css';
 
@@ -27,69 +36,90 @@ function LibraryApp() {
     return ()=>listener?.data.subscription.unsubscribe();
   },[db]);
 
-  async function signOut() {
-    const {error}=await db!.auth.signOut();
-    if (error) setStatus(errorText(error));
-  }
-  return <div className="library">
-    <header className="library-header">
-      <a className="library-brand" href="/"><span aria-hidden="true">WC</span>Web Comments</a>
-      <h1>Library</h1>
-      <div className="library-header-actions">
-        <a href="/playground">Playground</a>
-        {session && <button type="button" onClick={()=>void signOut()}>Sign out</button>}
-      </div>
-    </header>
-    {status && <p className="library-account-error status" role="alert">{status}</p>}
-    {db && config && session!==undefined
-      ? session
-        ? <Workspace key={session.user.id} db={db} owner={session.user.id} origin={config.origin}/>
-        : <main className="library-welcome">
-          <div>
-            <h2>Save a page to read and annotate later.</h2>
-            <p>Import a public article or PDF. Your saved documents and comments live in your private library.</p>
-          </div>
-          <AccountForm db={db}/>
-        </main>
-      : !status && <p className="library-account-error" role="status">Loading your library…</p>}
-  </div>;
+  if (status) return <main className="app-welcome"><p className="app-error" role="alert">{status}</p></main>;
+  if (!db || !config || session===undefined) return <main className="app-welcome"><p role="status">Loading your library…</p></main>;
+  if (!session) return <main className="app-welcome">
+    <div className="wc-surface app-welcome-card">
+      <a className="app-brand" href="/">Web Comments</a>
+      <h1>Save a page to read and comment on later.</h1>
+      <p>Import a public article or PDF. Your saved documents and comments live in your private library.</p>
+      <AccountForm db={db}/>
+    </div>
+  </main>;
+  return <Workspace key={session.user.id} db={db} owner={session.user.id} origin={config.origin}/>;
 }
 
 type OpenDocument = {key:string;snapshot:Snapshot;entry?:Entry};
+type Saving = {key:string;title:string;source:string;kind:Entry['kind'];id?:string};
+type MenuState = {entry:Entry;top:number;left:number};
+
+const host=(url:string)=>{try {return new URL(url).hostname.replace(/^www\./,'');} catch {return url;}};
+const savedOn=(value:string)=>new Date(value).toLocaleDateString(undefined,{month:'short',day:'numeric'});
+
+// The drawer's one indicator per document. Highest priority wins.
+function statusOf(entry:Entry,activity:Activity|undefined,saving:boolean):Status {
+  if (saving) return 'saving';
+  if (entry.complete===false) return 'incomplete';
+  if (activity?.unseenReply) return 'reply';
+  if (activity?.waiting) return 'waiting';
+  if (activity?.responding) return 'responding';
+  return 'none';
+}
+function summary(activity:Activity|undefined) {
+  const open=activity?.open ?? 0;
+  const parts=[open ? `${open} open ${open===1?'thread':'threads'}` : 'No open threads'];
+  if (activity?.responding) parts.push('AI is responding');
+  else if (activity?.pending) parts.push(`${activity.pending} ${activity.pending===1?'needs':'need'} sending to AI`);
+  if (activity?.unseenReply) parts.push('New AI reply');
+  return parts.join(' · ');
+}
 
 function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:string}) {
   const [entries,setEntries]=useState<Entry[]>([]);
-  const [url,setUrl]=useState('');
+  const [activity,setActivity]=useState<Map<string,Activity>>(new Map());
+  const [saving,setSaving]=useState<Saving[]>([]);
   const [open,setOpen]=useState<OpenDocument|null>(null);
-  const [view,setView]=useState<DocumentView|null>(null);
-  const [busy,setBusy]=useState('');
-  const [status,setStatus]=useState('');
+  const [page,setPage]=useState<ReadyPage|null>(null);
   const [loading,setLoading]=useState(true);
-  const [showDocuments,setShowDocuments]=useState(true);
+  const [status,setStatus]=useState('');
+  const [menu,setMenu]=useState<MenuState|null>(null);
+  const [renaming,setRenaming]=useState<{id:string;value:string}|null>(null);
+  const [renamed,setRenamed]=useState('');
+  const [importing,setImporting]=useState(false);
+  const [url,setUrl]=useState('');
+  const [importError,setImportError]=useState('');
   const [removeTarget,setRemoveTarget]=useState<Entry|null>(null);
-  const focusAfterRemoval=useRef('');
+  const [copied,setCopied]=useState(false);
   const operation=useRef(0);
   const comments=useMemo(()=>savedComments(db,owner),[db,owner]);
-  const pageLink=(id:string)=>origin+'/p/'+id;
+  const shareLink=(id:string)=>origin+'/p/'+id;
 
   function address(id?:string) {
     history.replaceState(null,'',id?'/library?document='+encodeURIComponent(id):'/library');
   }
-  async function openEntry(entry:Entry,keepShelfOpen=false) {
+  const refreshActivity=useCallback(()=>{
+    void libraryActivity(db).then(setActivity).catch(()=>{});
+  },[db]);
+  useEffect(()=>{
+    refreshActivity();
+    let timer=0;
+    const stop=comments.subscribe?.(()=>{
+      if (!timer) timer=window.setTimeout(()=>{timer=0;refreshActivity();},800);
+    });
+    return ()=>{stop?.();clearTimeout(timer);};
+  },[comments,refreshActivity]);
+
+  async function openEntry(entry:Entry) {
     const current=++operation.current;
     setStatus('');
-    setBusy('Opening document…');
     try {
       const snapshot=await loadSnapshot(db,entry.id);
       if (current!==operation.current) return;
-      setView(null);
+      setPage(null);
       setOpen({key:crypto.randomUUID(),snapshot,entry});
       address(entry.id);
-      if (!keepShelfOpen) setShowDocuments(false);
     } catch (error) {
       if (current===operation.current) setStatus(errorText(error));
-    } finally {
-      if (current===operation.current) setBusy('');
     }
   }
   useEffect(()=>{
@@ -106,171 +136,195 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
     return ()=>{live=false;operation.current++;};
   },[db,owner]);
 
-  async function removeSource(entry:Entry) {
-    const current=operation.current;
-    await removeLibraryEntry(db,owner,entry.id);
-    setEntries(items=>items.filter(item=>item.id!==entry.id));
-    setRemoveTarget(null);
-    if (current!==operation.current) return;
-    const index=entries.findIndex(item=>item.id===entry.id);
-    const next=entries[index+1] ?? entries[index-1];
-    focusAfterRemoval.current=next?'library-source-'+next.id:'import-url';
-    setStatus('');
-    if (open?.entry?.id===entry.id) {
-      setOpen(null);
-      setView(null);
-      address();
-      if (next) void openEntry(next,true);
-      else setShowDocuments(true);
-    }
-  }
-  useEffect(()=>{
-    if (busy || !focusAfterRemoval.current) return;
-    document.getElementById(focusAfterRemoval.current)?.focus();
-    focusAfterRemoval.current='';
-  },[entries,busy]);
-
-  async function importLink(event:FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  // Importing shows a Saving row at once, then opens the page and saves what it shows.
+  async function startImport(link:string,existing?:Entry) {
+    const job:Saving={key:crypto.randomUUID(),title:existing?.title ?? host(link),source:link,kind:existing?.kind ?? 'html',id:existing?.id};
+    setSaving(items=>[job,...items]);
+    setImportError('');
     const current=++operation.current;
-    setBusy('Importing document…');setStatus('');
     try {
-      const snapshot=await fetchSnapshot(db,url.trim());
-      if (current!==operation.current) return;
-      setBusy('Saving snapshot…');
-      setView(null);
-      setOpen({key:crypto.randomUUID(),snapshot});
+      const snapshot=await fetchSnapshot(db,link);
+      if (current!==operation.current) throw Error('Another document was opened first. Import the link again to save it.');
+      setPage(null);
+      setOpen({key:job.key,snapshot});
     } catch (error) {
-      if (current!==operation.current) return;
-      setBusy('');setStatus(errorText(error));
+      setSaving(items=>items.filter(item=>item.key!==job.key));
+      setImportError(errorText(error));
+      if (!existing) {setImporting(true);setUrl(link);}
     }
   }
   const pending=open && !open.entry ? open : null;
   useEffect(()=>{
-    if (!view || !pending) return;
+    if (!page || !pending) return;
     let live=true;
     void (async()=>{
-      const capture=await view.capture();
+      const capture=await page.capture();
       const {page:saved,snapshot}=await saveLibrarySnapshot(db,owner,capture,pending.snapshot);
       if (!live) return;
-      const item:Entry={id:saved.page_id,source:capture.url,title:capture.title,kind:capture.kind,
-        importedAt:new Date().toISOString()};
-      setBusy('');
-      setOpen({...pending,entry:item,snapshot});
+      const item:Entry={id:saved.page_id,source:capture.url,title:capture.title,capturedTitle:capture.title,kind:capture.kind,
+        importedAt:new Date().toISOString(),complete:capture.complete};
       setEntries(items=>{
-        const existing=items.findIndex(entry=>entry.id===item.id);
-        if (existing<0) return [item,...items];
-        return items.map(entry=>entry.id===item.id?{...item,importedAt:entry.importedAt}:entry);
+        const existing=items.find(entry=>entry.id===item.id);
+        const next={...item,title:existing && existing.title!==existing.capturedTitle?existing.title:item.title};
+        return [next,...items.filter(entry=>entry.id!==item.id)];
       });
-      setUrl('');
+      setOpen({...pending,entry:item,snapshot});
+      setSaving(items=>items.filter(job=>job.key!==pending.key));
       address(item.id);
-      setShowDocuments(false);
-    })().catch(error=>{if (live) {setStatus(errorText(error));setBusy('');}});
+      refreshActivity();
+    })().catch(error=>{
+      if (!live) return;
+      setSaving(items=>items.filter(job=>job.key!==pending.key));
+      setImportError(errorText(error));
+    });
     return ()=>{live=false;};
-  },[view,pending,db,owner]);
+  },[page,pending,db,owner,refreshActivity]);
+
+  async function removeSource(entry:Entry) {
+    await removeLibraryEntry(db,owner,entry.id);
+    const index=entries.findIndex(item=>item.id===entry.id);
+    const rest=entries.filter(item=>item.id!==entry.id);
+    setEntries(rest);
+    setRemoveTarget(null);
+    if (open?.entry?.id===entry.id) {
+      operation.current++;
+      setOpen(null);setPage(null);address();
+      const next=rest[index] ?? rest[index-1];
+      if (next) void openEntry(next);
+    }
+  }
+  async function rename(id:string,value:string) {
+    const entry=entries.find(item=>item.id===id);
+    setRenaming(null);setRenamed(id);
+    if (!entry || value.trim()===entry.title) return;
+    const title=value.trim() || entry.capturedTitle || entry.title;
+    setEntries(items=>items.map(item=>item.id===id?{...item,title}:item));
+    try {await renameLibraryEntry(db,owner,id,value.trim()===entry.capturedTitle?'':value);}
+    catch (error) {
+      setEntries(items=>items.map(item=>item.id===id?{...item,title:entry.title}:item));
+      setStatus('Could not rename this document. '+errorText(error));
+    }
+  }
+  async function copy(text:string) {
+    try {await navigator.clipboard.writeText(text);setCopied(true);setTimeout(()=>setCopied(false),1600);}
+    catch {setStatus('Copy this link: '+text);}
+  }
 
   const store=useMemo(()=>{
     if (!open?.entry) return null;
     const snapshot=open.snapshot;
-    return {...comments,save:(capture:Parameters<typeof comments.save>[0])=>{
+    return {...comments,save:(capture:Capture)=>{
       if (capture.kind==='pdf' && capture.binaryHash && !capture.pdfPath) {
         capture={...capture,pdfBlob:undefined,pdfPath:owner+'/'+capture.binaryHash+'.pdf'};
       }
       if (snapshot.kind==='html' && snapshot.saved) {
         if (snapshot.archiveError) return Promise.resolve(snapshot.saved.page);
-        // A comment or copied link updates the review version without re-importing a removed source.
+        // A comment updates the review version without re-importing a removed source.
         return saveCapture(db,owner,capture,{identity:snapshot.saved});
       }
       return comments.save(capture);
     }};
   },[comments,open,db,owner]);
+  const adapter=useCallback(()=>page!.adapter(),[page]);
+  const prepare=useCallback((capture:Capture)=>page!.prepare(capture),[page]);
 
-  const title=open?.entry?.title || open?.snapshot.title;
-  return <div className="library-grid">
-    <aside className={'library-shelf'+(showDocuments?' library-shelf-open':'')} aria-label="Saved documents">
-      <h2>Your documents</h2>
-      <form className="library-import" onSubmit={event=>void importLink(event)}>
-        <label htmlFor="import-url">Import a link</label>
-        <input id="import-url" name="url" type="url" placeholder="https://…" required autoComplete="off"
-          value={url} onChange={event=>setUrl(event.target.value)} disabled={!!busy || loading}/>
-        <button className="primary" type="submit" disabled={!!busy || loading}>Import</button>
-      </form>
-      {busy && <p className="library-progress" role="status">{busy}</p>}
-      {status && <p className="status" role="alert">{status}</p>}
-      <nav className="library-documents" aria-label="Library documents">
-        {entries.map(item=><LibrarySource key={item.id} entry={item} active={open?.entry?.id===item.id}
-          disabled={!!busy} onOpen={()=>void openEntry(item)} onRemove={()=>setRemoveTarget(item)}/>)}
-        {!entries.length && !loading && <p className="empty">Imported documents will appear here.</p>}
-      </nav>
-    </aside>
-    {removeTarget && <RemoveSourceDialog entry={removeTarget} onCancel={()=>setRemoveTarget(null)}
-      onRemove={()=>removeSource(removeTarget)}/>}
-    <main className="library-reader">
-      <button type="button" className="library-mobile-documents" aria-expanded={showDocuments}
-        onClick={()=>setShowDocuments(value=>!value)}>Your documents</button>
+  useEffect(()=>{
+    if (!menu) return;
+    const close=(event:Event)=>{
+      if (event instanceof KeyboardEvent) {
+        if (event.key!=='Escape') return;
+        // Esc closes only the menu, not the drawer behind it.
+        event.stopPropagation();
+      }
+      if (event instanceof PointerEvent && (event.target as Element|null)?.closest?.('.app-menu')) return;
+      setMenu(null);
+    };
+    document.addEventListener('pointerdown',close,true);
+    document.addEventListener('keydown',close,true);
+    return ()=>{document.removeEventListener('pointerdown',close,true);document.removeEventListener('keydown',close,true);};
+  },[menu]);
+
+  function showMenu(entry:Entry,anchor:HTMLElement) {
+    if (menu?.entry.id===entry.id) {setMenu(null);return;}
+    refreshActivity();
+    const box=anchor.getBoundingClientRect();
+    setMenu({entry,left:Math.min(box.right+8,innerWidth-256),top:Math.max(8,Math.min(box.top,innerHeight-340))});
+  }
+
+  const savingIds=new Set(saving.flatMap(job=>job.id ?? []));
+  const newRows=saving.filter(job=>!job.id || !entries.some(entry=>entry.id===job.id));
+  const current=open?.entry;
+  const importField=importing
+    ? <InlineInput label="Link to import" type="url" placeholder="https://…" value={url} onChange={setUrl} autoFocus emphasis
+      onSubmit={()=>{const link=url.trim();setUrl('');setImporting(false);void startImport(link);}}
+      onCancel={()=>{setImporting(false);setUrl('');setImportError('');}}>
+      <button type="submit" className="wc-input-submit">Import</button>
+      <IconButton label="Cancel import" variant="quiet" size="sm" onClick={()=>{setImporting(false);setUrl('');setImportError('');}}>
+        <CloseIcon size="sm"/>
+      </IconButton>
+    </InlineInput>
+    : <button type="button" className="wc-drawer-import" onClick={()=>setImporting(true)}><PlusIcon/>Import a link</button>;
+
+  return <div className="app">
+    <main className="app-page" aria-label={current?.title ?? open?.snapshot.title ?? 'Saved page'}>
       {open
-        ? <>
-          <header className="library-document-header">
-            <div><h2>{title}</h2><p>{new URL(open.snapshot.source).hostname}</p></div>
-            <a href={open.snapshot.source} target="_blank" rel="noopener noreferrer">Open original</a>
-          </header>
-          {open.snapshot.kind==='html'
-            ? <ArticleView key={open.key} snapshot={open.snapshot} onReady={setView}/>
-            : <PdfSnapshotView key={open.key} snapshot={open.snapshot} onReady={setView} onFailure={error=>{
-              setStatus(error);setBusy('');
-            }}/> }
-        </>
-        : <section className="library-empty">
-          <h2>Import a public article or PDF</h2>
-          <p>Paste a link to save a snapshot and start a comment on any passage.</p>
+        ? open.snapshot.kind==='html'
+          ? <ArticleView key={open.key} snapshot={open.snapshot} onReady={setPage}/>
+          : <PdfView key={open.key} snapshot={open.snapshot} onReady={setPage} onFailure={message=>{
+            setStatus(message);setSaving(items=>items.filter(job=>job.key!==open.key));
+          }}/>
+        : !loading && !entries.length && !saving.length && <section className="app-empty">
+          <div className="wc-surface app-empty-card">
+            <h1>Import a public article or PDF</h1>
+            <p>Paste a link to save the page. Then select any passage to comment, and ask your AI assistant to reply.</p>
+            {importing ? importField : <PillButton variant="filled" icon={<PlusIcon/>} onClick={()=>setImporting(true)}>Import a link</PillButton>}
+            {importError && <p className="app-error" role="alert">{importError}</p>}
+          </div>
         </section>}
     </main>
-    <div className="library-comments">
-      <SidePanel>
-        {store && view && open
-          ? <DocumentPanel key={open.key} store={store} view={view} pageLink={pageLink}/>
-          : <p className="empty">Open a saved document to add comments.</p>}
-      </SidePanel>
-    </div>
+    {store && page && current && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill/>}
+    {current && <PillGroup label="Page actions" className="app-actions">
+      <PillLink href={current.source} icon={<ExternalIcon size="sm"/>}>Live page</PillLink>
+      <PillButton variant="filled" onClick={()=>void copy(shareLink(current.id))}>{copied?'Copied':'Share'}</PillButton>
+    </PillGroup>}
+    {status && <p className="app-toast wc-surface" role="alert">{status}
+      <IconButton label="Dismiss" variant="quiet" size="sm" onClick={()=>setStatus('')}><CloseIcon size="sm"/></IconButton></p>}
+    <HoverDrawer label="Your documents" onOpenChange={shown=>{if (shown) refreshActivity();}} keepOpen={!!menu || importing || !!renaming || !!removeTarget} footer={<>
+      {importField}
+      {importError && entries.length>0 && <p className="wc-drawer-error" role="alert">{importError}</p>}
+      <button type="button" className="app-sign-out" onClick={()=>void db.auth.signOut()}>Sign out</button>
+    </>}>
+      {newRows.map(job=><DocumentRow key={job.key} title={job.title} kind={job.kind} host={host(job.source)} status="saving"
+        onOpen={()=>{}} onMenu={()=>{}}/>)}
+      {entries.map(entry=>renaming?.id===entry.id
+        ? <div key={entry.id} className="app-rename"><InlineInput label="Document name" value={renaming.value} autoFocus emphasis
+          onChange={value=>setRenaming({id:entry.id,value})} onSubmit={()=>void rename(entry.id,renaming.value)}
+          onCancel={()=>{setRenaming(null);setRenamed(entry.id);}}/></div>
+        : <DocumentRow key={entry.id} id={'library-source-'+entry.id} title={entry.title} kind={entry.kind} host={host(entry.source)}
+          current={current?.id===entry.id} autoFocus={renamed===entry.id} menuOpen={menu?.entry.id===entry.id}
+          status={statusOf(entry,activity.get(entry.id),savingIds.has(entry.id))}
+          onOpen={()=>{if (current?.id!==entry.id) void openEntry(entry);}} onMenu={anchor=>showMenu(entry,anchor)}/>)}
+      {!entries.length && !newRows.length && !loading && <p className="wc-drawer-empty">Imported documents appear here.</p>}
+    </HoverDrawer>
+    {menu && <Menu label={'Actions for '+menu.entry.title} className="app-menu" style={{left:menu.left,top:menu.top}} header={<>
+      <p className="wc-menu-title">{menu.entry.title}</p>
+      <p>{host(menu.entry.source)} · Saved {savedOn(menu.entry.importedAt)}</p>
+      <p>{summary(activity.get(menu.entry.id))}</p>
+    </>}>
+      <MenuItem icon={<OpenIcon/>} onClick={()=>{open_(menu.entry.source);setMenu(null);}}>Open live page</MenuItem>
+      <MenuItem icon={<LinkIcon/>} onClick={()=>{void copy(shareLink(menu.entry.id));setMenu(null);}}>Copy share link</MenuItem>
+      <MenuItem icon={<PencilIcon/>} onClick={()=>{setRenaming({id:menu.entry.id,value:menu.entry.title});setMenu(null);}}>Rename</MenuItem>
+      <MenuItem icon={<RefreshIcon/>} detail="Re-captures the page and keeps your threads"
+        disabled={savingIds.has(menu.entry.id)}
+        onClick={()=>{const entry=menu.entry;setMenu(null);void startImport(entry.source,entry);}}>Save a fresh copy</MenuItem>
+      <MenuDivider/>
+      <MenuItem icon={<TrashIcon/>} danger onClick={()=>{setRemoveTarget(menu.entry);setMenu(null);}}>Remove from library</MenuItem>
+    </Menu>}
+    {removeTarget && <RemoveSourceDialog entry={removeTarget} onCancel={()=>setRemoveTarget(null)}
+      onRemove={()=>removeSource(removeTarget)}/>}
   </div>;
 }
 
-function PdfSnapshotView({snapshot,onReady,onFailure}:{
-  snapshot:Extract<Snapshot,{kind:'pdf'}>;onReady:(view:DocumentView)=>void;onFailure:(message:string)=>void;
-}) {
-  const pages=useRef<HTMLDivElement>(null);
-  const status=useRef<HTMLParagraphElement>(null);
-  const failed=useRef(onFailure);
-  failed.current=onFailure;
-  useEffect(()=>{
-    let live=true;
-    let dispose:(()=>void)|undefined;
-    void import('./pdf-document').then(async ({pdfDocument})=>{
-      if (!live) return;
-      const viewer=pdfDocument({source:snapshot.source,assets:new URL('/assets/',location.origin),
-        pages:pages.current!,status:status.current!,deriveTitle:true});
-      dispose=viewer.dispose;
-      await viewer.load(()=>snapshot.bytes.arrayBuffer());
-      if (!live) return;
-      const {capture}=viewer.capture();
-      onReady({source:snapshot.source,title:capture.title,
-        capture:async()=>({...viewer.capture().capture,pdfPath:snapshot.path,
-          pdfBlob:snapshot.path?undefined:snapshot.bytes}),
-        highlight:async(threads,focus)=>viewer.highlight(threads,focus),
-      });
-    }).catch(error=>{
-      if (!live) return;
-      const message=status.current?.textContent?.startsWith('Could not open PDF') ?
-        status.current.textContent : errorText(error);
-      failed.current(message);
-    });
-    return ()=>{live=false;dispose?.();};
-  },[snapshot,onReady]);
-
-  return <section className="library-pdf" aria-label="PDF snapshot">
-      <p ref={status} role="status">Opening PDF…</p>
-      <div ref={pages} className="pdf-pages"/>
-    </section>;
-}
+function open_(url:string) { window.open(url,'_blank','noopener,noreferrer'); }
 
 createRoot(document.getElementById('app')!).render(<LibraryApp/>);

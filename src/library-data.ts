@@ -9,7 +9,11 @@ import { captureFingerprint, hash, type Capture } from './model';
 
 export type Entry = {
   id:string;title:string;source:string;kind:'html'|'pdf';importedAt:string;
+  // The captured title, shown when a person clears a rename.
+  capturedTitle?:string;complete?:boolean;
 };
+// Per-document comment state for the drawer, from wc_library_activity.
+export type Activity = {open:number;pending:number;waiting:boolean;responding:boolean;unseenReply:boolean};
 type SavedArticle={
   page:SavedPage;contentHash:string;fingerprint:string;text:()=>Promise<string>;
 };
@@ -26,19 +30,19 @@ type Version={
   fingerprint:string;content_hash:string;inline_text:string|null;text_path:string|null;
 };
 type JoinedEntry={
-  page_id:string;version_id:string;imported_at:string;owner:string;
+  page_id:string;version_id:string;imported_at:string;owner:string;title:string|null;
   wc_pages:{source_url:string};wc_versions:Version;snapshot_html:string|null;
 };
 
 export async function listLibrary(db:SupabaseClient, owner:string) {
   const items:Entry[]=[];
   for (let offset=0; ; offset+=500) {
-    const {data,error}=await db.from('wc_library').select('page_id,imported_at,wc_pages!inner(source_url),wc_versions!inner(title,kind)').eq('owner',owner)
+    const {data,error}=await db.from('wc_library').select('page_id,imported_at,title,wc_pages!inner(source_url),wc_versions!inner(title,kind,complete)').eq('owner',owner)
       .order('imported_at',{ascending:false}).order('page_id').range(offset,offset+499);
     if (error) throw error;
     for (const row of data as unknown as JoinedEntry[]) {
-      items.push({id:row.page_id,source:row.wc_pages.source_url,title:row.wc_versions.title,
-        kind:row.wc_versions.kind,importedAt:row.imported_at});
+      items.push({id:row.page_id,source:row.wc_pages.source_url,title:row.title || row.wc_versions.title,
+        capturedTitle:row.wc_versions.title,kind:row.wc_versions.kind,importedAt:row.imported_at,complete:row.wc_versions.complete});
     }
     if (data.length<500) return items;
   }
@@ -47,6 +51,25 @@ export async function listLibrary(db:SupabaseClient, owner:string) {
 export async function removeLibraryEntry(db:SupabaseClient,owner:string,id:string) {
   const {error}=await db.from('wc_library').delete().eq('owner',owner).eq('page_id',id);
   if (error) throw error;
+}
+
+// An empty title restores the captured one.
+export async function renameLibraryEntry(db:SupabaseClient,owner:string,id:string,title:string) {
+  const value=title.trim().slice(0,300) || null;
+  const {data,error}=await db.from('wc_library').update({title:value}).eq('owner',owner).eq('page_id',id).select('page_id');
+  if (error) throw error;
+  if (!data?.length) throw new Error('This document is unavailable in your library.');
+}
+
+export async function libraryActivity(db:SupabaseClient) {
+  const {data,error}=await db.rpc('wc_library_activity');
+  if (error) throw error;
+  const result=new Map<string,Activity>();
+  for (const row of (data ?? []) as {page_id:string;open_threads:number;pending_threads:number;waiting:boolean;responding:boolean;unseen_reply:boolean}[]) {
+    result.set(row.page_id,{open:row.open_threads,pending:row.pending_threads,waiting:row.waiting,
+      responding:row.responding,unseenReply:row.unseen_reply});
+  }
+  return result;
 }
 
 // Selection offsets belong to the pinned version. Large text objects are fetched

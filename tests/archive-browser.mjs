@@ -112,7 +112,7 @@ async function verify() {
         const capture=req.postDataJSON();
         assert.ok(storage.has(owner+'/archives/'+capture.capture_fingerprint+'.json'));
         saved.push(capture);
-        row={page_id:id,version_id:version,owner,imported_at:new Date().toISOString(),wc_pages:{source_url:url.href},
+        row={page_id:id,version_id:version,owner,title:null,imported_at:new Date().toISOString(),wc_pages:{source_url:url.href},
           wc_versions:{title:capture.document_title,kind:'html',complete:capture.is_complete,extraction_note:capture.note,
             fingerprint:capture.capture_fingerprint,content_hash:capture.document_hash,inline_text:capture.document_text,text_path:capture.snapshot_path,pdf_path:null},snapshot_html:capture.snapshot_html};
         library.set(id,row);
@@ -134,8 +134,22 @@ async function verify() {
         messages.push({id:input.message_id,thread_id:thread,body:input.message,role:'user',question:false});
         return json({thread_id:thread});
       }
+      if (path==='/rest/v1/rpc/wc_library_activity') {
+        return json([...library.keys()].map(page_id=>{
+          const open=threads.filter(thread=>!thread.resolved).length;
+          return {page_id,open_threads:page_id===id?open:0,pending_threads:0,waiting:false,responding:false,unseen_reply:false};
+        }));
+      }
+      if (path==='/rest/v1/rpc/wc_mark_thread_seen' || path==='/rest/v1/rpc/wc_set_ai_request') return json(null);
       if (path==='/rest/v1/wc_library') {
         const target=address.searchParams.get('page_id')?.slice(3);
+        if (req.method()==='PATCH') {
+          assert.equal(address.searchParams.get('owner'),'eq.'+owner);
+          const entry=library.get(target);
+          if (!entry) return json([]);
+          entry.title=req.postDataJSON().title;
+          return json([{page_id:target}]);
+        }
         if (req.method()==='DELETE') {
           assert.equal(address.searchParams.get('owner'),'eq.'+owner);
           assert.ok(target);
@@ -151,10 +165,22 @@ async function verify() {
     });
 
     await page.goto(origin+'/library');
-    await page.getByLabel('Import a link').fill(url.href);
-    await page.getByRole('button',{name:'Import',exact:true}).click();
-    const comment=page.getByRole('button',{name:'Comment on selection'});
-    await comment.waitFor();
+    await page.getByRole('button',{name:'Import a link'}).click();
+    await page.getByLabel('Link to import').fill(url.href);
+    await page.getByLabel('Link to import').press('Enter');
+    // The comment layer mounts once the import is saved.
+    const layer=page.locator('[data-web-comments-layer]');
+    const ready=()=>layer.waitFor({state:'attached'});
+    const comment=page.locator('.wc-selection-bar button');
+    const card=page.locator('.wc-card-surface');
+    async function post(text) {
+      await comment.click();
+      await card.getByLabel('Comment',{exact:true}).fill(text);
+      await Promise.all([page.waitForResponse(res=>res.url()===origin+'/rest/v1/rpc/wc_add_message'),
+        card.getByLabel('Comment',{exact:true}).press('Enter')]);
+      await card.getByText(text).waitFor();
+    }
+    await ready();
     const framed=page.frameLocator('iframe[title="Saved article layout"]');
     const text=page.locator('.reader-content');
     async function verifyPlayback() {
@@ -186,16 +212,13 @@ async function verify() {
     const passage='Publisher navigation only';
     async function select(locator,value) {
       await locator.getByText(value,{exact:true}).evaluate(node=>{
+        node.scrollIntoView({block:'center'});
         const range=node.ownerDocument.createRange();range.selectNodeContents(node);
         const selection=node.ownerDocument.getSelection();selection.removeAllRanges();selection.addRange(range);
       });
     }
     await select(framed,passage);
-    await comment.click();
-    await page.getByLabel('New comment').fill('Checked in the saved layout.');
-    await Promise.all([page.waitForResponse(res=>res.url()===origin+'/rest/v1/rpc/wc_add_message'),
-      page.getByRole('button',{name:'Post comment'}).click()]);
-    await page.getByText('Checked in the saved layout.').waitFor();
+    await post('Checked in the saved layout.');
     const anchor=threads[0].anchor;
     assert.ok(saved[0].document_text.includes(passage),'new imports pin the saved layout text');
     assert.equal(saved[0].document_text.slice(anchor.start,anchor.end),passage);
@@ -204,10 +227,14 @@ async function verify() {
     assert.match(saved[0].snapshot_html,/^<!--web-comments:saved-layout-text:1--><pre>/);
     assert.equal(storage.size,1);
     await page.reload();
-    await comment.waitFor();
+    await ready();
+    // Every open thread keeps a highlight on the saved page.
     async function checkHighlight(locator,value=passage) {
-      await page.getByRole('button',{name:value,exact:true}).click();
-      const ranges=await locator.evaluate(node=>[...node.ownerDocument.defaultView.CSS.highlights.get('web-comments')].map(range=>range.toString()));
+      let ranges=[];
+      for (let attempt=0; attempt<50 && !ranges.includes(value); attempt++) {
+        ranges=await locator.evaluate(node=>[...node.ownerDocument.defaultView.CSS.highlights.get('web-comments') ?? []].map(range=>range.toString()));
+        if (!ranges.includes(value)) await new Promise(resolve=>setTimeout(resolve,100));
+      }
       assert.ok(ranges.includes(value),JSON.stringify(ranges));
     }
     await checkHighlight(heading);
@@ -239,12 +266,10 @@ async function verify() {
     await page.reload();
     await page.getByText('The saved layout could not be loaded.',{exact:false}).waitFor();
     const before=saved.length;
+    await ready();
     await text.getByText('First observations appear in the field notes.',{exact:false}).evaluate(node=>
       node.ownerDocument.getSelection().selectAllChildren(node));
-    await comment.click();
-    await page.getByLabel('New comment').fill('The stored text still takes comments.');
-    await page.getByRole('button',{name:'Post comment'}).click();
-    await page.getByText('The stored text still takes comments.').waitFor();
+    await post('The stored text still takes comments.');
     assert.equal(saved.length,before);
     storage.set(key,stored);
 
@@ -267,15 +292,12 @@ async function verify() {
     Object.assign(row.wc_versions,{inline_text:legacyText,content_hash:digest(legacyText),fingerprint:legacyFingerprint,complete:true,extraction_note:''});
     row.snapshot_html=legacyMarkup;
     await page.reload();
-    await comment.waitFor();
+    await ready();
     await heading.waitFor();
     assert.equal(await text.count(),0);
     await checkHighlight(heading,quote);
     await select(framed,'Measured values');
-    await comment.click();
-    await page.getByLabel('New comment').fill('Selected in the saved layout of a Reader save.');
-    await Promise.all([page.waitForResponse(res=>res.url()===origin+'/rest/v1/rpc/wc_add_message'),
-      page.getByRole('button',{name:'Post comment'}).click()]);
+    await post('Selected in the saved layout of a Reader save.');
     const added=threads.at(-1).anchor;
     assert.equal(legacyText.slice(added.start,added.end),'Measured values');
     assert.equal(saved.at(-1).capture_fingerprint,legacyFingerprint);
@@ -283,7 +305,7 @@ async function verify() {
     const priorDownloads=downloads;
     row.wc_versions.fingerprint=fingerprint(legacyText,legacyMarkup);
     await page.reload();
-    await comment.waitFor();
+    await ready();
     assert.equal(await page.locator('.archive-status').count(),0);
     assert.equal(downloads,priorDownloads);
     await checkHighlight(text,quote);
@@ -297,7 +319,7 @@ async function verify() {
       library.set(entry.page_id,entry);
     }
     await verifySourceRemoval(page,url.href);
-    console.log('Verified sidebar source removal with mouse, touch and keyboard');
+    console.log('Verified the documents drawer: rename, menu and removal with mouse, touch and keyboard');
   } finally {
     await browser?.close();
     service.kill();

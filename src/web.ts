@@ -4,6 +4,9 @@ import { createClient } from '@supabase/supabase-js';
 import { AccountForm } from './account-form';
 import { defaultServerOrigin, errorText, loadConfig, type Config } from './client';
 import { challengePattern, extensionSignInPath, handOffSession } from './extension-auth';
+import '@fontsource-variable/inter';
+import './ui/tokens.css';
+import './styles.css';
 
 const app = document.getElementById('app')!;
 const title = document.createElement('h1'); title.textContent='Web Comments';
@@ -116,13 +119,13 @@ async function start() {
     return;
   }
   if (consent && !id) throw new Error('The OAuth authorization ID is missing.');
-  if (consent && !config.clientId) throw new Error('The ChatGPT connection is still being set up.');
+  if (consent && !config.mcpEnabled) throw new Error('AI assistant connections are still being set up.');
   async function render() {
     showStatus('');
     const {data:{session}} = await db.auth.getSession();
     if (!session) {
       accountForm({db,onSignedIn:render},
-        element('p',consent?'Sign in to authorize ChatGPT.':'Sign in to view this page.'));
+        element('p',consent?'Sign in to connect an AI assistant.':'Sign in to view this page.'));
       return;
     }
     resetCard();
@@ -130,9 +133,12 @@ async function start() {
       const {data,error} = await db.auth.oauth.getAuthorizationDetails(id!);
       if (error) throw error;
       if ('redirect_url' in data) { location.assign(data.redirect_url); return; }
-      if (data.client.id !== config.clientId) throw new Error('This OAuth client is not configured for Web Comments.');
-      card.append(element('h2','Connect ChatGPT'),
-        element('p',`Allow ${data.client.name} to read your saved pages and comments and write replies to @AI questions.`),
+      if (config.mcpClientIds && !config.mcpClientIds.includes(data.client.id)) throw new Error('This app is not allowed to connect to Web Comments.');
+      const app=data.client.name?.trim() || 'An unnamed app';
+      const asking=element('p');
+      asking.append(element('strong',app),' wants to connect to your Web Comments account.');
+      card.append(element('h2',`Connect ${app}`),asking,
+        element('p','It will be able to read your saved pages and comments, and write replies to comments that ask for an AI reply.'),
         element('p',`Signed in as ${data.user.email}`));
       const actions=element('div');actions.className='actions';
       const approve=element('button','Allow');approve.className='primary';

@@ -5,8 +5,21 @@ export type Capture = {
   url:string; title:string; text:string; kind:'html'|'pdf'; complete:boolean;
   note:string; anchor:Anchor|null; binaryHash?:string; pdfPath?:string; pdfBlob?:Blob;
 };
-export type Thread = {id:string; version_id:string; anchor:Anchor; resolved:boolean};
-export type Message = {id:string; thread_id:string; body:string; role:'user'|'assistant'; question:boolean; reply_to:string|null};
+export type Thread = {id:string; version_id:string; anchor:Anchor; resolved:boolean; created_at?:string;
+  ai_acknowledged_at?:string|null; seen_at?:string|null};
+// For a person's message, question means "ask for an AI reply next time".
+export type Message = {id:string; thread_id:string; body:string; role:'user'|'assistant'; question:boolean; reply_to:string|null;
+  created_at?:string; agent?:string|null; chat_url?:string|null};
+
+// The person message that the next AI reply would answer, if the thread is still asking for one.
+export function aiRequest(thread:Thread,messages:Message[]):{message:Message;requested:boolean}|null {
+  if (thread.resolved) return null;
+  const own=messages.filter(message=>message.thread_id===thread.id);
+  const answered=new Set(own.map(message=>message.reply_to));
+  const latest=own.filter(message=>message.role==='user').at(-1);
+  if (!latest || answered.has(latest.id)) return null;
+  return {message:latest,requested:latest.question};
+}
 
 export async function hash(data: string | ArrayBuffer) {
   const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;

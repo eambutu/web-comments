@@ -1,0 +1,138 @@
+/* The one source of design values for Web Comments. Components use these names only.
+   Add a token here before adding a new raw color, size, radius, shadow or layer. */
+:root, :host {
+  /* Type. The saved page keeps its own fonts; only our UI uses these. */
+  --wc-font: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --wc-font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --wc-text-xs: 11px;
+  --wc-text-sm: 12px;
+  --wc-text-md: 12.5px;
+  --wc-text-base: 13px;
+  --wc-text-lg: 13.5px;
+  --wc-text-title: 24px;
+  --wc-weight-regular: 400;
+  --wc-weight-medium: 500;
+  --wc-weight-semibold: 600;
+  --wc-leading-tight: 1;
+  --wc-leading-ui: 1.3;
+  --wc-leading-body: 1.55;
+
+  /* Neutrals */
+  --wc-text: #1b1b1f;
+  --wc-text-body: #2a2a30;
+  --wc-text-secondary: #6e6e76;
+  --wc-text-subtle: #55555c;
+  --wc-text-muted: #9a9aa2;
+  --wc-text-ghost: #8a8a92;
+  --wc-text-control: #3a3a40;
+  --wc-border: #e2e2e6;
+  --wc-border-strong: #c4c4cc;
+  --wc-divider: #f0f0f2;
+  --wc-surface: #ffffff;
+  --wc-surface-page: #fbfbfc;
+  --wc-hover: #f4f4f6;
+  --wc-current: #ededf0;
+  --wc-pressed: #e4e4e8;
+  --wc-avatar: #ececef;
+  --wc-handle: #c4c4cc;
+  --wc-backdrop: rgba(20, 20, 30, .32);
+  --wc-pdf-backdrop: #2a2a30;
+
+  /* One accent: focus rings, the import button, the generic AI avatar. */
+  --wc-accent: #5b5bd6;
+  --wc-accent-ring: rgba(91, 91, 214, .15);
+  --wc-on-accent: #ffffff;
+
+  /* Dark controls: the send arrow and the selection bar. */
+  --wc-ink: #1b1b1f;
+  --wc-ink-hover: #33333a;
+  --wc-on-ink: #ffffff;
+  --wc-on-ink-muted: #b8b8c0;
+
+  /* Status colors are only for status. */
+  --wc-status-incomplete: #d92d20;
+  --wc-status-saving: #9a9aa2;
+  --wc-status-reply: #30a46c;
+  --wc-status-waiting: #f0b400;
+  --wc-status-responding: #c48a00;
+  --wc-status-responding-track: #f3e3a6;
+  --wc-danger: #b42318;
+  --wc-danger-surface: #fdeceb;
+  --wc-pdf: #a3261d;
+  --wc-pdf-surface: #fdeceb;
+
+  /* Assistant marks, used only by Avatar through the agent registry */
+  --wc-agent-claude: #d97757;
+  --wc-agent-chatgpt: #1b1b1f;
+  --wc-agent-gemini: #3b78e7;
+  --wc-on-agent: #ffffff;
+
+  /* Passages with comments on the saved page. */
+  --wc-highlight: #fff1bf;
+  --wc-highlight-line: #e0a21b;
+  --wc-highlight-text: #222222;
+  --wc-highlight-draft: #dfe3ff;
+  --wc-highlight-draft-text: #1c2050;
+  --wc-pdf-marker: rgba(255, 199, 44, .33);
+  --wc-pdf-selection: rgba(94, 155, 234, .46);
+  --wc-pdf-sheet-shadow: 0 3px 15px #10161b;
+
+  /* Spacing steps */
+  --wc-space-1: 2px;
+  --wc-space-2: 4px;
+  --wc-space-3: 6px;
+  --wc-space-4: 8px;
+  --wc-space-5: 10px;
+  --wc-space-6: 12px;
+  --wc-space-7: 14px;
+  --wc-space-8: 16px;
+  --wc-space-9: 20px;
+  --wc-space-10: 28px;
+
+  /* Sizes */
+  --wc-icon-sm: 11px;
+  --wc-icon: 13px;
+  --wc-icon-lg: 15px;
+  --wc-avatar-size: 20px;
+  --wc-control: 28px;
+  --wc-control-sm: 22px;
+  --wc-name-row: 28px;
+  --wc-row: 36px;
+  --wc-type-icon: 20px;
+  --wc-dot: 7px;
+  --wc-spinner: 12px;
+  --wc-drawer-width: 284px;
+  --wc-card-width: 348px;
+  --wc-menu-width: 248px;
+  --wc-tab-width: 16px;
+  --wc-tab-height: 56px;
+  --wc-float-gap: 8px;
+
+  /* Radii */
+  --wc-radius-xs: 5px;
+  --wc-radius-control: 7px;
+  --wc-radius-input: 8px;
+  --wc-radius-row: 9px;
+  --wc-radius-panel: 10px;
+  --wc-radius-card: 12px;
+  --wc-radius-drawer: 14px;
+  --wc-radius-pill: 999px;
+
+  /* Floating surfaces */
+  --wc-shadow-float: 0 16px 40px rgba(20, 20, 30, .14);
+  --wc-shadow-drawer: 0 20px 48px rgba(20, 20, 30, .16), 0 2px 6px rgba(20, 20, 30, .06);
+  --wc-shadow-control: 0 4px 14px rgba(20, 20, 30, .08);
+  --wc-shadow-tab: 0 2px 8px rgba(20, 20, 30, .08);
+  --wc-shadow-marker: 0 2px 6px rgba(0, 0, 0, .08);
+  --wc-shadow-bar: 0 8px 20px rgba(0, 0, 0, .2);
+
+  /* Layers, inside the app or the overlay's own stacking context */
+  --wc-z-page: 0;
+  --wc-z-controls: 10;
+  --wc-z-card: 20;
+  --wc-z-drawer: 30;
+  --wc-z-menu: 40;
+  --wc-z-dialog: 50;
+
+  --wc-motion: 120ms ease;
+}

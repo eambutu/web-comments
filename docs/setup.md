@@ -23,7 +23,7 @@ PUBLIC_ORIGIN=http://localhost:8787 SUPABASE_URL=http://127.0.0.1:54321 \
   SUPABASE_PUBLISHABLE_KEY=sample-only npm start
 ```
 
-Open `http://localhost:8787/playground` and choose **Try sample**. In this mode a database-backed `/healthz` check can return `503`. Use `/playground` as the sample smoke check.
+Open `http://localhost:8787/playground` to try the sample page and the component gallery. In this mode a database-backed `/healthz` check can return `503`. Use `/playground` as the sample smoke check.
 
 ## Run the full app locally
 
@@ -49,7 +49,7 @@ Open `http://localhost:8787/playground` and choose **Try sample**. In this mode 
    supabase status
    ```
 
-4. Copy `.env.example` to `.env`. Set `SUPABASE_URL` to the local API URL, `SUPABASE_PUBLISHABLE_KEY` to the local publishable key or legacy anon key, and `PUBLIC_ORIGIN` to `http://localhost:8787`. Leave `MCP_OAUTH_CLIENT_ID` empty for browser and extension work. Open the app at the exact origin you configured.
+4. Copy `.env.example` to `.env`. Set `SUPABASE_URL` to the local API URL, `SUPABASE_PUBLISHABLE_KEY` to the local publishable key or legacy anon key, and `PUBLIC_ORIGIN` to `http://localhost:8787`. Leave `MCP_ENABLED` unset for browser and extension work. Open the app at the exact origin you configured.
 
    ```sh
    cp .env.example .env
@@ -71,7 +71,8 @@ For a remote development project, use its API URL and publishable key in the sam
 | `PUBLIC_ORIGIN` | Build and server startup | The exact origin where users open Web Comments. Production uses HTTPS. Local development can use HTTP on `localhost` or `127.0.0.1`. |
 | `RENDER_EXTERNAL_URL` | Build and server startup | Render supplies this automatically. The app uses it when `PUBLIC_ORIGIN` is empty. |
 | `PORT` | Server startup | The listening port. Defaults to `8787`. Render supplies its own value. |
-| `MCP_OAUTH_CLIENT_ID` | Server startup | The registered Supabase OAuth client ID for the ChatGPT app. Required for live MCP access. |
+| `MCP_ENABLED` | Server startup | `true` turns on `/mcp` for AI assistants. Without it, `/mcp` answers `503`. |
+| `MCP_OAUTH_CLIENT_IDS` | Server startup | Optional comma-separated Supabase OAuth client IDs. When set, only these clients can use `/mcp`. Leave it empty to accept any client that registers with the Supabase OAuth server. The older `MCP_OAUTH_CLIENT_ID` still works and also turns `/mcp` on. |
 
 The build embeds the app origin into the extension. A build without an origin asks for the server address on first launch. If Chrome saved a previous server, choose **Change server** from the extension’s signed-out screen. `npm start` runs the existing build and expects environment variables from its caller. Use the `node --env-file` commands above when storing values in `.env`.
 
@@ -93,29 +94,52 @@ The shared installation uses the `main` branch of [eambutu/web-comments](https:/
 - Use a Render Node web service running Node.js 22 or later. Build with `npm ci --include=dev && npm run build` and start with `npm start`.
 - Set the Supabase variables and use Render’s external URL or set `PUBLIC_ORIGIN` explicitly. For a change that adds a required table or RPC, apply the reviewed migration before releasing code that uses it.
 - For a runtime release, check which commit Render is building. The public-repo setup has needed a manual **Deploy latest commit** after a push. Wait for the selected commit to become live before verifying the app. A documentation-only push needs no manual runtime release.
-- Check `/healthz`, `/library`, and `/playground` after deployment. For extension changes, also download the ZIP and inspect its manifest. `/healthz` verifies that the public database health RPC answers. Verify email delivery, Storage uploads, and ChatGPT separately.
+- Check `/healthz`, `/library`, and `/playground` after deployment. For extension changes, also download the ZIP and inspect its manifest. `/healthz` verifies that the public database health RPC answers. Verify email delivery, Storage uploads, and AI assistant connections separately.
 
-## Connect ChatGPT
+## Connect AI assistants
 
-The browser library and extension work without an MCP connection. On the hosted app, check the `clientId` in [`/config.json`](https://web-comments-rysl.onrender.com/config.json) for the current configuration. A null value means the server will return `503` on `/mcp`.
+The browser library and extension work without an MCP connection. Claude, ChatGPT and Gemini CLI connect to `https://YOUR-APP-ORIGIN/mcp` through the Supabase OAuth server, each registering its own client. The [README](../README.md#ask-an-ai-assistant-to-reply) has the steps for each app.
 
-1. In Supabase Auth, enable the **OAuth Server**, set the **Site URL** to the app’s public HTTPS origin, and set the **Authorization Path** to `/oauth/consent`. These settings are for the OAuth flow.
-2. Start creating a custom OAuth app in the ChatGPT workspace that will use it. Copy the exact redirect URI shown in the setup UI. Register a predefined OAuth client in Supabase with that URI. Use the client type the ChatGPT setup expects. A public client uses PKCE. Store a confidential client’s secret in the ChatGPT app configuration.
-3. Set `MCP_OAUTH_CLIENT_ID` on the web service to the registered client’s ID and deploy the settings. Point the ChatGPT app at `https://YOUR-APP-ORIGIN/mcp`. The implementation expects the configured client ID. Dynamic client registration is outside this setup.
-4. Sign in on the consent screen with the same Web Comments account that owns the test page. Enable the app in a conversation, paste a saved link with an `@AI` question, and approve the write if prompted. Verify the answer appears beneath its own question. ChatGPT access depends on the plan and workspace settings for custom MCP apps and write tools.
+1. In the Supabase dashboard, open **Authentication > OAuth Server**. Turn it on, set the **Site URL** to the app's public HTTPS origin and the **Authorization Path** to `/oauth/consent`.
+2. On the same page, turn on **Dynamic client registration** so each assistant can register itself. Without it, register one client per app with the redirect URI the app shows, and list their IDs in `MCP_OAUTH_CLIENT_IDS`.
+3. Set `MCP_ENABLED=true` on the web service and deploy.
+4. Run `npm run mcp:check` (or `npm run mcp:check -- https://YOUR-APP-ORIGIN`). It checks the protected-resource metadata, the authorization-server metadata with S256 PKCE and a registration endpoint, that `/mcp` answers `401` with a `WWW-Authenticate` header, and that `/config.json` reports `mcpEnabled`.
 
-[Connect an app in ChatGPT](https://developers.openai.com/apps-sdk/deploy/connect-chatgpt/) · [OAuth for custom apps](https://developers.openai.com/apps-sdk/build/auth/)
+The consent page names the app that asked before you click **Allow**. Access tokens are accepted when the project's OAuth server issued them for a signed-in user, they carry a `client_id`, and their audience is `authenticated` or this server's `/mcp` URL. Web sessions without a `client_id` are refused.
+
+### Test OAuth against a local Supabase
+
+`npm run test:oauth` registers a client by dynamic registration, completes authorization code with PKCE for a test user, and calls every MCP tool through `/mcp`. It needs a local stack with the OAuth server on:
+
+```toml
+# supabase/config.toml
+[auth]
+site_url = "http://127.0.0.1:8788"
+
+[auth.oauth_server]
+enabled = true
+allow_dynamic_registration = true
+authorization_url_path = "/oauth/consent"
+```
+
+Start the stack, apply the migrations, then run the test with the local keys from `supabase status`:
+
+```sh
+SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_PUBLISHABLE_KEY=... SUPABASE_SECRET_KEY=... npm run test:oauth
+```
+
+The test refuses any non-local Supabase URL. It starts the app on port 8788 with `MCP_ENABLED=true`.
 
 ## Verification checklist
 
 | Area | What to verify |
 |---|---|
 | Local checks | `npm run check` and `npm test` pass. The tests run without hosted credentials and cover page isolation, imports, review snapshots, and extension sign-in handoff. |
-| Playground | Select sample text, post a note and an `@AI` question, preview a reply, and switch to the PDF. Reload to verify sample-only data clears. |
+| Playground | `npm run test:playground` passes. By hand: select sample text, press C, post, skip and restore the AI reply, preview a reply, and resolve with E. Reload to verify sample-only data clears. |
 | Signup | A real test email contains six digits. Verify the code, then sign in again with the same email and password. Use an authorized test inbox. |
-| Library | Import an article and a PDF, annotate a passage, switch between documents, and reload. Verify the same thread and highlight return. A second account should see its own library. |
+| Library | `npm run test:archive` passes. By hand: import an article and a PDF from the drawer, comment on a passage, rename a document, switch between documents, and reload. Verify the same thread and highlight return and the drawer statuses change as an assistant replies. A second account should see its own library. |
 | Extension | In a Chrome profile that permits unpacked extensions, load `dist/extension`, sign in through the ordinary browser tab, and capture both HTML and PDF selections. Use the playground for shared-UI checks when installation is blocked. |
-| ChatGPT | Use a disposable question in a configured app. Confirm the full document and discussion are read, one answer appears under the question, retries preserve that answer, and incomplete snapshots leave questions pending. |
+| AI assistants | `npm run mcp:check` passes against the hosted app. In each connected assistant, use a disposable comment. Confirm the full document and discussion are read, the drawer shows the yellow spinner while it writes, one reply appears under the comment with the assistant's name, and retries preserve that reply. |
 
 ### Troubleshooting
 
@@ -128,4 +152,4 @@ The browser library and extension work without an MCP connection. On the hosted 
 | Email arrives with a link instead of a code | Check **Confirm signup** is using the repo template with `{{ .Token }}` and test the most recent email. Remove `{{ .ConfirmationURL }}` to keep email security scanners from opening a confirmation link. Email delivery and rate limits are controlled by Supabase. |
 | Import fails for a public-looking link | Check for a document-level login wall, anti-automation response, redirects, size limits, or a source that requires JavaScript to render. Use a direct public article or PDF URL. |
 | Highlight cannot be matched | Check that the visible text still contains the saved passage. PDF anchors are also tied to the original binary’s hash. |
-| ChatGPT returns `503` or `401` | A `503` indicates the configured client ID is missing. A `401` indicates the bearer token failed access checks. Verify the registered client, token issuer, consent, and signed-in owner. |
+| An assistant gets `503` or `401` from `/mcp` | A `503` means `MCP_ENABLED` is not set. A `401` means the bearer token failed the access checks: it must come from the project's OAuth server, carry a `client_id`, belong to a signed-in user, and, when `MCP_OAUTH_CLIENT_IDS` is set, name a listed client. Run `npm run mcp:check` for the discovery side. |
