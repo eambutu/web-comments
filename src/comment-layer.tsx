@@ -1,0 +1,353 @@
+import React, { useSyncExternalStore } from 'react';
+import { createRoot } from 'react-dom/client';
+import { htmlThreadRanges } from './html-document';
+import { inlineQuoteIndex } from './inline-anchors';
+import { cardPosition, readingColumn, translate, visibleLine } from './inline-geometry';
+import type { CardToPage, PageToCard } from './inline-protocol';
+import type { Capture, Thread } from './model';
+import { BubbleIcon, PillButton, SelectionBar, ThreadMarker } from './ui';
+import tokens from './ui/tokens.css?text';
+import components from './ui/ui.css?text';
+
+// A thread's passage on the page. Every box is in top-window coordinates.
+export type Target = {
+  range?:Range;
+  line():DOMRect|null;last():DOMRect|null;column():DOMRect|null;reveal():void;hit(x:number,y:number):boolean;order:number;
+};
+// How the layer reads one kind of page: a saved HTML layout, a publisher's page, or a PDF.
+export type PageAdapter = {
+  doc:Document;
+  contains(node:Node):boolean;
+  capture(range:Range):Capture|null;
+  targets(threads:Thread[]):Map<string,Target>;
+  paint(threads:Thread[],targets:Map<string,Target>,draft:Range|null):void;
+  observe(changed:()=>void):()=>void;
+  dispose():void;
+};
+
+const layerCss=`
+  :host { all:initial; }
+  .layer { position:fixed; inset:0; pointer-events:none; font-family:var(--wc-font); }
+  .threads { position:absolute; right:20px; bottom:20px; pointer-events:auto; }
+  [hidden], ::slotted([hidden]) { display:none!important; }
+  iframe, ::slotted(.wc-card-surface) { position:absolute; pointer-events:auto; box-sizing:border-box; border:0; background:transparent;
+    color-scheme:light; overflow:auto; overscroll-behavior:contain; border-radius:var(--wc-radius-card); }
+`;
+
+type Marker = {id:string;x:number;y:number;count:number;index:number};
+type View = {markers:Marker[];bar:{x:number;y:number}|null;threads:number;showPill:boolean;unavailable:boolean};
+type Active = {type:'draft';range:Range}|{type:'thread';id:string}|null;
+
+function Controls({read,subscribe,onMarker,onComment,onCycle,onUnavailable}:{
+  read:()=>View;subscribe:(listener:()=>void)=>()=>void;onMarker:(id:string)=>void;onComment:()=>void;onCycle:()=>void;onUnavailable:()=>void;
+}) {
+  const view=useSyncExternalStore(subscribe,read);
+  return <div className="layer">
+    {view.markers.map(marker=><ThreadMarker key={marker.id} count={marker.count}
+      label={`Open comment ${marker.index+1}, ${marker.count} ${marker.count===1?'message':'messages'}`}
+      style={{left:marker.x,top:marker.y}} onOpen={()=>onMarker(marker.id)}/>)}
+    {view.bar && <SelectionBar onComment={onComment} style={{left:view.bar.x,top:view.bar.y}}/>}
+    {view.unavailable
+      ? <PillButton className="threads wc-threads-pill" variant="outline" onClick={onUnavailable}
+        title="The comment card could not load on this page">Use Chrome side panel</PillButton>
+      : view.showPill && <PillButton className="threads wc-threads-pill" icon={<BubbleIcon/>} onClick={onCycle}
+        disabled={!view.threads} title={view.threads?'Go to the next thread':'Select text to comment'}>
+        {view.threads ? `${view.threads} ${view.threads===1?'thread':'threads'}` : 'Select text to comment'}
+      </PillButton>}
+  </div>;
+}
+
+export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=false,cardWidth=348}:{
+  adapter:PageAdapter;surface:HTMLElement;post:(message:PageToCard)=>void;openPanel?:()=>void;
+  alwaysShowPill?:boolean;cardWidth?:number;
+}) {
+  const embedded=surface instanceof HTMLIFrameElement;
+  const host=document.createElement('div');
+  host.setAttribute(embedded?'data-web-comments-overlay':'data-web-comments-layer','');
+  host.style.cssText='all:initial!important;position:fixed!important;inset:0!important;display:block!important;pointer-events:none!important;z-index:2147483000!important;';
+  const shadow=host.attachShadow({mode:embedded?'closed':'open'});
+  const sheet=new CSSStyleSheet();sheet.replaceSync(tokens+components+layerCss);
+  shadow.adoptedStyleSheets=[sheet];
+  const mount=document.createElement('div');
+  shadow.append(mount);
+  if (embedded) shadow.append(surface);
+  else {
+    // The web app renders its own card into this element. Publisher pages only ever get
+    // the extension-origin frame, inside a closed shadow root.
+    surface.classList.add('wc-card-surface');
+    surface.tabIndex=-1;
+    shadow.append(document.createElement('slot'));
+    host.append(surface);
+  }
+  surface.hidden=true;
+
+  const abort=new AbortController();
+  const {signal}=abort;
+  let active:Active=null,threads:Thread[]=[],counts:Record<string,number>={};
+  let targets=new Map<string,Target>(),selected:Range|null=null;
+  let raf=0,reindex=0,cardHeight=120,dirty=false,unavailable=false;
+  let returnFocus:Element|null=null;
+  let view:View={markers:[],bar:null,threads:0,showPill:alwaysShowPill,unavailable:false};
+  const listeners=new Set<()=>void>();
+  function publish(next:View) {
+    if (JSON.stringify(next)===JSON.stringify(view)) return;
+    view=next;
+    for (const listener of listeners) listener();
+  }
+  const open=()=>threads.filter(thread=>!thread.resolved && targets.has(thread.id))
+    .sort((a,b)=>targets.get(a.id)!.order-targets.get(b.id)!.order);
+
+  function show(message:PageToCard) {
+    post(message);
+    if (!surface.hidden) return drawSoon();
+    returnFocus=document.activeElement;
+    surface.hidden=false;
+    surface.focus({preventScroll:true});
+    drawSoon();
+  }
+  function openThread(id:string) {
+    selected=null;dirty=false;
+    active={type:'thread',id};
+    show({type:'thread',id});
+    paint();
+  }
+  function startDraft() {
+    if (!selected || unavailable) return;
+    const capture=adapter.capture(selected);
+    if (!capture?.anchor) return;
+    if (capture.anchor.kind==='html') {
+      const count=inlineQuoteIndex(capture.text).count(capture.anchor.exact);
+      if (count>1) capture.anchor.occurrences=count;
+    }
+    active={type:'draft',range:selected.cloneRange()};
+    selected=null;adapter.doc.getSelection()?.removeAllRanges();
+    paint();
+    show({type:'draft',capture});
+  }
+  function close() {
+    active=null;dirty=false;surface.hidden=true;
+    post({type:'closed'});
+    paint();
+    if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus({preventScroll:true});
+    drawSoon();
+  }
+  function cycle() {
+    const list=open();
+    if (!list.length) return;
+    const current=active;
+    const at=current?.type==='thread'?list.findIndex(thread=>thread.id===current.id):-1;
+    const next=list[(at+1)%list.length];
+    targets.get(next.id)!.reveal();
+    openThread(next.id);
+  }
+  function paint() {
+    adapter.paint(threads.filter(thread=>!thread.resolved),targets,active?.type==='draft'?active.range:null);
+  }
+
+  function selectionChanged() {
+    const selection=adapter.doc.getSelection();
+    selected=null;
+    if (selection?.rangeCount && !selection.isCollapsed) {
+      const range=selection.getRangeAt(0);
+      const fields='input,textarea,[contenteditable]:not([contenteditable="false"]),[role="textbox"]';
+      const inField=[range.startContainer,range.endContainer].some(node=>
+        (node instanceof Element?node:node.parentElement)?.closest(fields));
+      const text=range.toString();
+      if (!inField && adapter.contains(range.commonAncestorContainer) && text.trim() && text.length<=6000) selected=range.cloneRange();
+    }
+    drawSoon();
+  }
+  function draw() {
+    raf=0;
+    const width=document.documentElement.clientWidth;
+    let bar:View['bar']=null;
+    if (selected && active?.type!=='draft' && !unavailable) {
+      const line=visibleLine(selected,true),box=line && translate(line,adapter.doc.defaultView!);
+      if (box) bar={x:Math.round(Math.max(4,Math.min(box.right-96,width-110))),y:Math.round(Math.min(box.bottom+8,innerHeight-44))};
+    }
+    const markers:Marker[]=[];
+    const list=open();
+    list.forEach((thread,index)=>{
+      if (active?.type==='thread' && active.id===thread.id && !surface.hidden) return;
+      const target=targets.get(thread.id)!,line=target.line();
+      if (!line) return;
+      const column=target.column() ?? line;
+      const x=Math.round(Math.max(4,Math.min((column.right+52<=width?column.right:line.right)+8,width-52)));
+      let y=Math.round(Math.max(2,line.top));
+      for (const other of markers) if (Math.abs(other.x-x)<44 && Math.abs(other.y-y)<26) y=other.y+26;
+      if (y+24>innerHeight) return;
+      markers.push({id:thread.id,x,y,count:counts[thread.id] ?? 1,index});
+    });
+    publish({markers,bar,threads:list.length,showPill:alwaysShowPill || list.length>0,unavailable});
+    if (!active || surface.hidden) return;
+    const target=active.type==='thread'?targets.get(active.id):null;
+    let anchor:{line:DOMRect;last:DOMRect;column:DOMRect}|null=null;
+    if (active.type==='draft') {
+      const view=adapter.doc.defaultView!;
+      const line=visibleLine(active.range),last=visibleLine(active.range,true);
+      const first=line && translate(line,view),end=last && translate(last,view);
+      const column=readingColumn(active.range),columnBox=column && translate(column,view);
+      if (first && end) anchor={line:first,last:end,column:columnBox ?? first};
+    } else if (target) {
+      const line=target.line(),last=target.last();
+      if (line && last) anchor={line,last,column:target.column() ?? line};
+    }
+    const bounds=cardPosition(anchor,cardHeight,cardWidth);
+    surface.style.left=bounds.left+'px';surface.style.top=bounds.top+'px';
+    surface.style.width=bounds.width+'px';surface.style.height=bounds.height+'px';
+  }
+  function drawSoon() { if (!raf && !signal.aborted) raf=requestAnimationFrame(draw); }
+  function index() {
+    reindex=0;
+    targets=adapter.targets(threads);
+    paint();
+    post({type:'missing',ids:threads.filter(thread=>!targets.has(thread.id)).map(thread=>thread.id)});
+    drawSoon();
+  }
+  function changed() {
+    if (threads.length && !reindex) reindex=window.setTimeout(index,120);
+    drawSoon();
+  }
+  function receive(message:CardToPage) {
+    switch (message.type) {
+      case 'threads': {
+        threads=message.threads;counts=message.counts;
+        const current=active;
+        if (current?.type==='thread' && !threads.some(thread=>thread.id===current.id && !thread.resolved)) close();
+        index();break;
+      }
+      case 'focus': {
+        const target=targets.get(message.id);
+        if (target && !target.line()) target.reveal();
+        active={type:'thread',id:message.id};dirty=false;paint();drawSoon();break;
+      }
+      case 'height': cardHeight=Math.max(48,Math.ceil(message.pixels)+2);drawSoon();break;
+      case 'dirty': dirty=message.value;break;
+      case 'dismiss': close();break;
+    }
+  }
+
+  const root=createRoot(mount);
+  root.render(<Controls read={()=>view} subscribe={listener=>{listeners.add(listener);return ()=>listeners.delete(listener);}}
+    onMarker={openThread} onComment={startDraft} onCycle={cycle} onUnavailable={()=>openPanel?.()}/>);
+  (embedded?document.documentElement:document.body).append(host);
+
+  const stopObserving=adapter.observe(changed);
+  const docs=[...new Set([document,adapter.doc])];
+  for (const doc of docs) {
+    const win=doc.defaultView!;
+    doc.addEventListener('scroll',drawSoon,{capture:true,passive:true,signal});
+    win.addEventListener('resize',changed,{signal});
+    doc.addEventListener('keydown',event=>{
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target=event.composedPath()[0];
+      const typing=target instanceof Element && target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])');
+      if (typing) return;
+      if ((event.key==='c' || event.key==='C') && selected && active?.type!=='draft') { event.preventDefault();startDraft(); }
+      else if ((event.key==='e' || event.key==='E') && active?.type==='thread' && !surface.hidden) { event.preventDefault();post({type:'resolve'}); }
+      else if (event.key==='Escape' && active) { event.preventDefault();close(); }
+    },{signal});
+    // Clicking away closes the card, unless a comment is half written.
+    doc.addEventListener('pointerdown',event=>{
+      if (!active || surface.hidden || dirty) return;
+      if (event.composedPath().some(node=>node===host || node===surface)) return;
+      close();
+    },{capture:true,signal});
+  }
+  adapter.doc.addEventListener('selectionchange',selectionChanged,{signal});
+  adapter.doc.fonts?.addEventListener('loadingdone',changed,{signal});
+  // Clicking a highlighted passage opens its thread.
+  adapter.doc.addEventListener('click',event=>{
+    if (event.defaultPrevented || event.button!==0 || !adapter.doc.getSelection()?.isCollapsed || !(event.target instanceof Element)
+      || event.target.closest('a,button,input,textarea,select,[contenteditable]')) return;
+    const offset=translate(new DOMRect(event.clientX,event.clientY,0,0),adapter.doc.defaultView!) ?? new DOMRect(event.clientX,event.clientY,0,0);
+    for (const thread of open()) if (targets.get(thread.id)!.hit(offset.x,offset.y)) { openThread(thread.id);break; }
+  },{signal});
+  selectionChanged();drawSoon();
+
+  return {
+    receive,
+    current:():PageToCard=>active?.type==='thread'?{type:'thread',id:active.id}:{type:'closed'},
+    setUnavailable(value:boolean) {
+      if (unavailable===value) return;
+      unavailable=value;
+      if (value) {active=null;surface.hidden=true;}
+      drawSoon();
+    },
+    dispose() {
+      abort.abort();clearTimeout(reindex);cancelAnimationFrame(raf);stopObserving();
+      adapter.dispose();root.unmount();host.remove();
+    },
+  };
+}
+
+// A saved layout or publisher page: anchors are text ranges, highlights use the CSS Highlight API.
+// Reads token values without touching the page's own styles.
+export function tokenValues(names:string[]) {
+  const probe=document.createElement('div');
+  const shadow=probe.attachShadow({mode:'closed'});
+  const sheet=new CSSStyleSheet();sheet.replaceSync(tokens);
+  shadow.adoptedStyleSheets=[sheet];
+  document.documentElement.append(probe);
+  const style=getComputedStyle(probe);
+  const values=Object.fromEntries(names.map(name=>[name,style.getPropertyValue(name).trim()]));
+  probe.remove();
+  return values;
+}
+
+export function htmlAdapter({root,capture,highlightName}:{
+  root:HTMLElement;capture:(range:Range)=>Capture;highlightName:string;
+}):PageAdapter {
+  const doc=root.ownerDocument,view=doc.defaultView!;
+  const draftName=highlightName+'-draft';
+  // ::highlight rules must live in the page's own document. Colors come from the tokens.
+  const token=tokenValues(['--wc-highlight','--wc-highlight-text','--wc-highlight-line','--wc-highlight-draft','--wc-highlight-draft-text']);
+  // A constructed sheet, because page CSPs (ours included) block <style> elements.
+  const style=new view.CSSStyleSheet();
+  style.replaceSync(`::highlight(${highlightName}){background-color:${token['--wc-highlight']};color:${token['--wc-highlight-text']};`+
+    `text-decoration:underline 2px ${token['--wc-highlight-line']};text-underline-offset:3px}`+
+    `::highlight(${draftName}){background-color:${token['--wc-highlight-draft']};color:${token['--wc-highlight-draft-text']}}`);
+  doc.adoptedStyleSheets=[...doc.adoptedStyleSheets,style];
+  return {
+    doc,
+    contains:node=>root.contains(node),
+    capture:range=>capture(range),
+    targets(threads) {
+      const ranges=htmlThreadRanges(root,threads,'inline');
+      const result=new Map<string,Target>();
+      for (const [id,range] of ranges) {
+        const box=(line:DOMRect|null)=>line && translate(line,view);
+        const anchor=threads.find(thread=>thread.id===id)!.anchor;
+        result.set(id,{
+          range,
+          order:anchor.kind==='html'?anchor.start:0,
+          line:()=>box(visibleLine(range)),
+          last:()=>box(visibleLine(range,true)),
+          column:()=>{const column=readingColumn(range);return column?translate(column,view):null;},
+          reveal:()=>range.startContainer.parentElement?.scrollIntoView({block:'center',inline:'nearest'}),
+          hit:(x,y)=>Array.from(range.getClientRects()).some(rect=>{
+            const moved=translate(rect,view);
+            return !!moved && x>=moved.left && x<moved.right && y>=moved.top && y<moved.bottom;
+          }),
+        });
+      }
+      return result;
+    },
+    paint(threads,targets,draft) {
+      const ranges=threads.flatMap(thread=>targets.get(thread.id)?.range ?? []);
+      view.CSS.highlights.set(highlightName,new view.Highlight(...ranges));
+      if (draft) view.CSS.highlights.set(draftName,new view.Highlight(draft));
+      else view.CSS.highlights.delete(draftName);
+    },
+    observe(changed) {
+      const mutations=new MutationObserver(changed);
+      mutations.observe(root,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['class','style','hidden','open']});
+      const size=new view.ResizeObserver(changed);size.observe(doc.documentElement);
+      return ()=>{mutations.disconnect();size.disconnect();};
+    },
+    dispose() {
+      view.CSS.highlights.delete(highlightName);view.CSS.highlights.delete(draftName);
+      doc.adoptedStyleSheets=doc.adoptedStyleSheets.filter(sheet=>sheet!==style);
+    },
+  };
+}

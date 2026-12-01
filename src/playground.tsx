@@ -1,223 +1,224 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createClient, type Session } from '@supabase/supabase-js';
-import { AccountForm } from './account-form';
-import { errorText, loadConfig, type Config } from './client';
-import { savedComments } from './comment-store';
-import { DocumentPanel, type DocumentView } from './document-panel';
+import { htmlAdapter } from './comment-layer';
 import { htmlDocument } from './html-document';
-import { PlaygroundComments, type PlaygroundArticle } from './playground-comments';
+import { PageComments } from './page-comments';
 import { sampleComments } from './sample-comments';
-import { BrowserSignIn, SidePanel } from './side-panel';
-import './content.css';
-import './styles.css';
-import './pdf-pages.css';
+import {
+  Avatar, CheckCircleIcon, DocumentRow, ExternalIcon, GhostReply, HoverDrawer, IconButton, InlineInput, LinkIcon, Menu, MenuDivider,
+  MenuItem, MoreIcon, OpenIcon, PencilIcon, PillButton, PillGroup, PillLink, PlusIcon, RefreshIcon, SelectionBar, StatusIndicator,
+  SparkleIcon, ThreadCard, ThreadMarker, TrashIcon, CloseIcon, ArrowUpIcon, BubbleIcon, type CardMessage, type Status,
+} from './ui';
+import '@fontsource-variable/inter';
+import './ui/tokens.css';
+import './ui/ui.css';
 import './playground.css';
 
-const title = 'A field guide to urban shade';
-const sampleHtml = new URL('/playground',location.origin).href;
-const pdfAssets = new URL('/assets/',location.origin);
-const samplePdf = new URL('urban-shade.pdf',pdfAssets).href;
-const passage = 'Tree canopies cool sidewalks through shade and evaporation.';
-const initial = new URLSearchParams(location.search);
-type Mode = 'sample'|'account';
-type Kind = 'html'|'pdf';
-type Layout = 'inline'|'panel';
-type PlaygroundView = DocumentView & {article?:PlaygroundArticle};
-const supportsInline=typeof Highlight==='function' && !!window.CSS?.highlights;
+const title='A field guide to urban shade';
+const sampleHtml=new URL('/playground',location.origin).href;
+const passage='Tree canopies cool sidewalks through shade and evaporation.';
 
 function App() {
-  const [mode,setMode] = useState<Mode>(initial.get('mode')==='account' ? 'account' : 'sample');
-  const [kind,setKind] = useState<Kind>(initial.get('document')==='pdf' ? 'pdf' : 'html');
-  const [layout,setLayout]=useState<Layout>(supportsInline && initial.get('layout')!=='panel'?'inline':'panel');
-  const [view,setView] = useState<PlaygroundView|null>(null);
-  const [sampleSession,setSampleSession] = useState(true);
-  const [signUp,setSignUp] = useState(false);
-  const [stores] = useState(()=>({html:sampleComments(),pdf:sampleComments()}));
-  const store=stores[kind];
-  const inline=layout==='inline' && kind==='html';
-
-  useEffect(()=>{
-    const search = new URLSearchParams();
-    if (mode==='account') search.set('mode','account');
-    if (kind==='pdf') search.set('document','pdf');
-    if (layout==='panel') search.set('layout','panel');
-    const suffix=search.toString();
-    history.replaceState(null,'','/playground'+(suffix ? '?'+suffix : ''));
-  },[mode,kind,layout]);
-
-  const activeView = useMemo<PlaygroundView|null>(() => {
-    if (!view) return null;
-    if (kind==='pdf') return view;
-    return {...view,openAsPdf:()=>{setView(null);setKind('pdf');}};
-  },[view,kind]);
-  const sampleLink = () => sampleHtml+(kind==='pdf'?'?document=pdf':'');
-  let comments:React.ReactNode;
-  if (mode==='account') {
-    comments=<AccountPanel key={String(signUp)} inline={inline} view={activeView} kind={kind} initialSignUp={signUp}/>;
-  } else if (inline && sampleSession) {
-    comments=activeView?.article && <PlaygroundComments article={activeView.article} source={activeView.source} store={store}/>;
-  } else {
-    comments=<div className={inline?'playground-access':'playground-panel'}>
-      <SidePanel onSignOut={sampleSession ? ()=>setSampleSession(false) : undefined}>
-        {sampleSession
-          ? activeView && <DocumentPanel key={kind} store={store} view={activeView} pageLink={sampleLink}/>
-          : <BrowserSignIn onOpen={create=>{setSignUp(create);setMode('account');}}/>}
-      </SidePanel>
-    </div>;
-  }
-
+  const [store]=useState(sampleComments);
   return <main className="playground">
     <header className="playground-header">
       <a href="/" className="playground-home">Web Comments</a>
       <h1>Playground</h1>
-      <div className="playground-modes actions" role="group" aria-label="Playground mode">
-        <button type="button" aria-pressed={mode==='sample'} className={mode==='sample'?'primary':''}
-          onClick={()=>{setSampleSession(true);setMode('sample');}}>Try sample</button>
-        <button type="button" aria-pressed={mode==='account'} className={mode==='account'?'primary':''}
-          onClick={()=>{setSignUp(false);setMode('account');}}>My account</button>
-      </div>
+      <p>Try commenting on the sample page, then browse every shared component below. Sample comments clear on reload.</p>
     </header>
-    {mode==='sample' && <div className="playground-demo">
-      <p>{inline?'Select text and choose + Comment.':'Select text and choose Comment on selection.'} Sample comments clear on reload.</p>
-      <button type="button" disabled={!sampleSession} onClick={()=>void store.previewReplies?.()}>Preview replies</button>
-    </div>}
-    {kind==='html' && supportsInline && <div className="playground-layout" role="group" aria-label="Comment layout">
-      <span>Comment layout</span>
-      <button type="button" aria-pressed={inline} onClick={()=>setLayout('inline')}>In-page</button>
-      <button type="button" aria-pressed={!inline} onClick={()=>setLayout('panel')}>Side panel</button>
-    </div>}
-    <div className={'playground-workspace'+(inline?' in-page':'')}>
-      <div className="playground-page">
-        {kind==='pdf' ? <>
-          <button type="button" onClick={()=>{setView(null);setKind('html');}}>Back to web page</button>
-          <PdfSample onReady={setView}/>
-        </> : <HtmlSample onReady={setView} openPdf={inline?activeView?.openAsPdf:undefined}/>}
+    <section className="playground-try" aria-labelledby="try-heading">
+      <div className="playground-section-head">
+        <h2 id="try-heading">Try it</h2>
+        <PillButton variant="filled" icon={<SparkleIcon/>} onClick={()=>void store.previewReplies?.()}>Preview replies</PillButton>
       </div>
-      {comments}
-    </div>
+      <Sample store={store}/>
+    </section>
+    <Gallery/>
   </main>;
 }
 
-function HtmlSample({onReady,openPdf}:{onReady:(view:PlaygroundView)=>void;openPdf?:()=>void}) {
-  const root = useRef<HTMLElement>(null);
-  const example = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const element=root.current!;
-    const page = htmlDocument(element,() => ({url:sampleHtml,title}));
-    onReady({source:sampleHtml,title,capture:async ()=>page.capture(),
-      article:{element,capture:range=>page.capture(range)},
-      highlight:async (threads,focus)=>page.highlight(threads,focus)});
-    return page.dispose;
-  },[onReady]);
+function Sample({store}:{store:ReturnType<typeof sampleComments>}) {
+  const root=useRef<HTMLElement|null>(null);
+  const example=useRef<HTMLSpanElement>(null);
+  const [element,setElement]=useState<HTMLElement|null>(null);
+  const adapter=useCallback(()=>{
+    const page=htmlDocument(element!,()=>({url:sampleHtml,title}));
+    const base=htmlAdapter({root:element!,capture:range=>page.capture(range),highlightName:'web-comments-playground'});
+    return {...base,dispose(){base.dispose();page.dispose();}};
+  },[element]);
   function selectPassage() {
     if (!example.current) return;
     example.current.scrollIntoView({block:'nearest'});
-    const range = document.createRange();
+    const range=document.createRange();
     range.selectNodeContents(example.current);
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
+    getSelection()?.removeAllRanges();
+    getSelection()?.addRange(range);
   }
   return <>
-    <div className="playground-selection actions"><button type="button" onClick={selectPassage}>Select a sample passage</button>
-      {openPdf && <button type="button" onClick={openPdf}>Open as PDF</button>}
-    </div>
-    <article ref={root} className="playground-article">
+    <div className="playground-selection"><PillButton onClick={selectPassage}>Select a sample passage</PillButton>
+      <span>Then choose Comment, or press C.</span></div>
+    <article ref={node=>{root.current=node;if (node && node!==element) setElement(node);}} className="playground-article">
       <header>
-        <h2>{title}</h2>
+        <h3>{title}</h3>
         <p>A short guide to cooler streets in summer.</p>
       </header>
       <section>
-        <h3>How trees cool a street</h3>
+        <h4>How trees cool a street</h4>
         <p><span ref={example}>{passage}</span> Leaves intercept sunlight and release water vapor. As that water evaporates, it absorbs heat from the surroundings.</p>
       </section>
       <section>
-        <h3>What to check on a walk</h3>
+        <h4>What to check on a walk</h4>
         <p>Follow the same route at midday and in the late afternoon. Compare the places where people wait, such as bus stops and crossings, with stretches where they keep moving.</p>
       </section>
     </article>
+    {element && <PageComments adapter={adapter} store={store} source={sampleHtml}/>}
   </>;
 }
 
-function PdfSample({onReady}:{onReady:(view:DocumentView)=>void}) {
-  const pages = useRef<HTMLDivElement>(null);
-  const status = useRef<HTMLParagraphElement>(null);
-  useEffect(()=>{
-    let live=true;
-    let dispose:(()=>void)|undefined;
-    void import('./pdf-document').then(async ({pdfDocument})=>{
-      if (!live) return;
-      const viewer=pdfDocument({source:samplePdf,assets:pdfAssets,status:status.current!,pages:pages.current!});
-      dispose=viewer.dispose;
-      await viewer.load(async ()=>{
-        const response=await fetch(samplePdf);
-        if (!response.ok) throw new Error('The sample PDF could not be downloaded.');
-        return response.arrayBuffer();
-      });
-      if (!live) return;
-      viewer.capture();
-      onReady({
-        source:samplePdf,title,
-        async capture() {
-          const {bytes,capture}=viewer.capture();
-          return {...capture,pdfBlob:new Blob([bytes],{type:'application/pdf'})};
-        },
-        highlight:async (threads,focus)=>viewer.highlight(threads,focus),
-      });
-    }).catch(error=>{
-      if (live) status.current!.textContent=errorText(error);
-    });
-    return ()=>{live=false;dispose?.();};
-  },[onReady]);
-  return <section className="playground-pdf" aria-label="Sample PDF">
-    <p ref={status} role="status">Opening PDF…</p>
-    <div ref={pages} className="pdf-pages"/>
+// Every shared component in every state. The gallery screenshot test compares this section.
+function Gallery() {
+  return <section id="gallery" className="gallery" aria-labelledby="gallery-heading">
+    <h2 id="gallery-heading">Components</h2>
+    <p className="gallery-note">Built from <code>src/ui</code> and the tokens in <code>src/ui/tokens.css</code>. Add new components here.</p>
+    <Specimen name="Tokens" id="gallery-tokens"><Swatches/></Specimen>
+    <Specimen name="StatusIndicator and DocumentRow" id="gallery-status"><StatusRows/></Specimen>
+    <Specimen name="Avatar" id="gallery-avatars">
+      <div className="gallery-row">
+        {([['Person','P',undefined],['Claude','','Claude'],['ChatGPT','','ChatGPT'],['Gemini','','Gemini'],['Unknown agent','','Perplexity']] as const)
+          .map(([label,name,agent])=><figure key={label}><Avatar name={name} agent={agent}/><figcaption>{label}</figcaption></figure>)}
+        <figure><Avatar ghost/><figcaption>Ghost</figcaption></figure>
+      </div>
+    </Specimen>
+    <Specimen name="PillButton, IconButton" id="gallery-buttons">
+      <div className="gallery-row">
+        <PillButton icon={<CheckCircleIcon/>}>Resolve</PillButton>
+        <PillButton icon={<CheckCircleIcon/>} disabled>Resolve</PillButton>
+        <PillGroup label="Page actions"><PillLink href="https://example.org" icon={<ExternalIcon size="sm"/>}>Live page</PillLink><PillButton variant="filled">Share</PillButton></PillGroup>
+        <PillButton className="wc-threads-pill" icon={<BubbleIcon/>}>2 threads</PillButton>
+        <IconButton label="More actions"><MoreIcon size="lg"/></IconButton>
+        <IconButton label="Close" variant="quiet" size="sm"><CloseIcon size="sm"/></IconButton>
+        <IconButton label="Post comment" variant="ink"><ArrowUpIcon size="sm"/></IconButton>
+      </div>
+    </Specimen>
+    <Specimen name="SelectionBar, ThreadMarker" id="gallery-page">
+      <div className="gallery-row gallery-page-controls">
+        <SelectionBar onComment={()=>{}} style={{position:'relative'}}/>
+        <ThreadMarker count={2} label="Open comment 1" onOpen={()=>{}} style={{position:'relative'}}/>
+      </div>
+    </Specimen>
+    <Specimen name="InlineInput" id="gallery-inputs"><Inputs/></Specimen>
+    <Specimen name="Menu, MenuItem" id="gallery-menu"><DocumentMenu/></Specimen>
+    <Specimen name="ThreadCard" id="gallery-cards"><Cards/></Specimen>
+    <Specimen name="HoverDrawer" id="gallery-drawer"><Drawer/></Specimen>
   </section>;
 }
 
-function AccountPanel({view,kind,initialSignUp,inline}:{view:PlaygroundView|null;kind:Kind;initialSignUp:boolean;inline:boolean}) {
-  const [config,setConfig] = useState<Config|null>(null);
-  const [session,setSession] = useState<Session|null|undefined>(undefined);
-  const [status,setStatus] = useState('');
-  const db = useMemo(() => config ? createClient(config.supabaseUrl,config.publishableKey) : null,[config]);
-  const account = session?.user.id;
-  const store = useMemo(() => db && account ? savedComments(db,account) : null,[db,account]);
-  useEffect(() => {
-    let live = true;
-    void loadConfig(location.origin).then(config=>{if (live) setConfig(config);})
-      .catch(error=>{if (live) setStatus(errorText(error));});
-    return () => { live=false; };
-  },[]);
-  useEffect(() => {
-    const listener = db?.auth.onAuthStateChange((_event,current)=>setSession(current));
-    return () => listener?.data.subscription.unsubscribe();
-  },[db]);
-  async function signOut() {
-    if (!db) return;
-    setStatus('');
-    const {error} = await db.auth.signOut();
-    if (error) setStatus(errorText(error));
-  }
-  if (inline && store && session && view?.article) return <>
-    <div className="playground-access playground-account">
-      <span>{session.user.email}</span>
-      <button type="button" onClick={()=>void signOut()}>Sign out</button>
-      {status && <span role="status">{status}</span>}
-    </div>
-    <PlaygroundComments key={account} article={view.article} source={view.source} store={store}/>
-  </>;
-  const content=<>
-    {status && <p className="status" role="status">{status}</p>}
-    {config && db && session!==undefined ? store && session
-      ? <>
-        {!config.mcpEnabled && <p className="playground-help">AI replies will be available after an assistant connection is set up.</p>}
-        {view && <DocumentPanel key={account+':'+kind} store={store} view={view} pageLink={id=>config.origin+'/p/'+id}/>}
-      </>
-      : <AccountForm db={db} initialSignUp={initialSignUp}/>
-      : !status && <p role="status">Loading account…</p>}
-  </>;
-  return inline ? <div className="playground-access">{content}</div>
-    : <div className="playground-panel"><SidePanel onSignOut={session ? ()=>void signOut() : undefined}>{content}</SidePanel></div>;
+function Specimen({name,id,children}:{name:string;id:string;children:ReactNode}) {
+  return <section className="gallery-specimen" id={id} aria-label={name}><h3>{name}</h3>{children}</section>;
 }
+
+const swatchGroups:[string,string[]][]=[
+  ['Text',['--wc-text','--wc-text-body','--wc-text-secondary','--wc-text-muted']],
+  ['Surfaces',['--wc-surface','--wc-hover','--wc-current','--wc-border']],
+  ['Accent and ink',['--wc-accent','--wc-ink']],
+  ['Status',['--wc-status-incomplete','--wc-status-saving','--wc-status-reply','--wc-status-waiting','--wc-status-responding']],
+  ['Agents',['--wc-agent-claude','--wc-agent-chatgpt','--wc-agent-gemini']],
+  ['Highlights',['--wc-highlight','--wc-highlight-line','--wc-highlight-draft']],
+];
+function Swatches() {
+  return <div className="gallery-swatches">{swatchGroups.map(([group,names])=><div key={group}>
+    <h4>{group}</h4>
+    {names.map(name=><div className="gallery-swatch" key={name}><span style={{background:`var(${name})`}}/><code>{name}</code></div>)}
+  </div>)}</div>;
+}
+
+const statuses:[Status,string,'html'|'pdf',string][]=[
+  ['incomplete','Reward Hacking in Reinforcement Learning','html','lilianweng.github.io'],
+  ['saving','Saving example.org/article…','html','example.org'],
+  ['reply','A field guide to urban shade','html','web-comments.onrender.com'],
+  ['waiting','A field guide to urban shade','html','web-comments.onrender.com'],
+  ['responding','A field guide to urban shade','html','web-comments.onrender.com'],
+  ['none','Attention Is All You Need','pdf','arxiv.org'],
+];
+function StatusRows() {
+  return <div className="gallery-status">{statuses.map(([state,name,kind,host])=><div className="gallery-status-row" key={state}>
+    <div className="gallery-doc"><DocumentRow title={name} kind={kind} host={host} status={state} onOpen={()=>{}} onMenu={()=>{}}/></div>
+    <span className="gallery-status-dot"><StatusIndicator state={state}/></span>
+    <code>{state}</code>
+  </div>)}
+  <div className="gallery-status-row">
+    <div className="gallery-doc"><DocumentRow title="Current document" kind="html" host="example.org" status="none" current onOpen={()=>{}} onMenu={()=>{}}/></div>
+    <span/><code>current</code>
+  </div>
+  <div className="gallery-status-row">
+    <div className="gallery-doc"><DocumentRow title="Menu open" kind="html" host="example.org" status="waiting" menuOpen onOpen={()=>{}} onMenu={()=>{}}/></div>
+    <span/><code>menu open</code>
+  </div>
+  </div>;
+}
+
+function Inputs() {
+  const [comment,setComment]=useState('Is the difference bigger at midday or later?');
+  const [reply,setReply]=useState('');
+  const [link,setLink]=useState('https://example.org/article');
+  return <div className="gallery-stack">
+    <InlineInput label="Comment" value={comment} onChange={setComment} onSubmit={()=>{}} send emphasis/>
+    <InlineInput label="Reply" placeholder="Reply…" value={reply} onChange={setReply} onSubmit={()=>{}}/>
+    <InlineInput label="Link to import" value={link} onChange={setLink} onSubmit={()=>{}} emphasis type="url">
+      <button type="submit" className="wc-input-submit">Import</button>
+      <IconButton label="Cancel import" size="sm"><CloseIcon/></IconButton>
+    </InlineInput>
+  </div>;
+}
+
+function DocumentMenu() {
+  return <Menu label="Actions for A field guide to urban shade" className="gallery-menu" header={<>
+    <p className="wc-menu-title">A field guide to urban shade</p>
+    <p>web-comments.onrender.com · Saved Nov 30</p>
+    <p>2 open threads · 1 needs sending to AI</p>
+  </>}>
+    <MenuItem icon={<OpenIcon/>}>Open live page</MenuItem>
+    <MenuItem icon={<LinkIcon/>}>Copy share link</MenuItem>
+    <MenuItem icon={<PencilIcon/>}>Rename</MenuItem>
+    <MenuItem icon={<RefreshIcon/>} detail="Re-captures the page and keeps your threads">Save a fresh copy</MenuItem>
+    <MenuDivider/>
+    <MenuItem icon={<TrashIcon/>} danger>Remove from library</MenuItem>
+  </Menu>;
+}
+
+const you=(id:string,body:string,time='2m'):CardMessage=>({id,role:'user',name:'You',time,body:<p>{body}</p>});
+const ai=(id:string,agent:string|null,body:string,chatUrl?:string):CardMessage=>({id,role:'assistant',name:'AI',agent,chatUrl,time:'1m',body:<p>{body}</p>});
+const answer='In “How trees cool a street,” shade blocks direct sunlight and evaporation uses heat from the surrounding air.';
+function Cards() {
+  const [requested,setRequested]=useState(true);
+  const [draft,setDraft]=useState('Is the difference bigger at midday or later?');
+  const thread=(messages:CardMessage[],ai:boolean|null,onToggle=()=>{})=><ThreadCard mode="thread" messages={messages}
+    aiRequested={ai} onToggleAi={onToggle} onResolve={()=>{}} reply="" onReply={()=>{}} onSend={()=>{}}/>;
+  const states:[string,ReactNode][]=[
+    ['New comment',<ThreadCard mode="new" draft={draft} onDraft={setDraft} onPost={()=>{}} onCancel={()=>{}}/>],
+    ['Ghost reply (click × to skip)',thread([you('a','Is the difference bigger at midday or later?','now')],requested,()=>setRequested(value=>!value))],
+    ['AI reply skipped',thread([you('b','Just a note for myself.','now')],false)],
+    ['Claude replied, with Open chat',thread([you('c','How much does this cool the sidewalk?'),ai('d','Claude',answer,'https://claude.ai/')],null)],
+    ['ChatGPT replied, no chat link',thread([you('e','How much does this cool the sidewalk?'),ai('f','ChatGPT',answer)],null)],
+    ['Gemini replied, then a follow-up',thread([you('g','How much does this cool the sidewalk?'),ai('h','Gemini',answer),you('i','And at night?','now')],true)],
+    ['Unknown assistant',thread([you('j','Summarize this section.'),ai('k','Perplexity',answer)],null)],
+    ['Legacy AI reply',thread([you('l','@AI what is this?'),ai('m',null,answer)],null)],
+    ['With a notice',<ThreadCard mode="thread" notice="The original passage could not be located." messages={[you('n','Where did this go?')]}
+      aiRequested={true} onToggleAi={()=>{}} onResolve={()=>{}} reply="" onReply={()=>{}} onSend={()=>{}}/>],
+  ];
+  return <div className="gallery-cards">{states.map(([label,card])=><figure key={label}>{card}<figcaption>{label}</figcaption></figure>)}</div>;
+}
+
+function Drawer() {
+  const [menu,setMenu]=useState(-1);
+  const docs=useMemo(()=>statuses.slice(0,5).map(([state,name,kind,host],index)=>({state,name:index===4?'Notes on street trees':name,kind,host})),[]);
+  return <div className="gallery-drawer-frame">
+    <HoverDrawer label="Your documents" open keepOpen footer={<button type="button" className="wc-drawer-import"><PlusIcon/>Import a link</button>}>
+      {docs.map((doc,index)=><DocumentRow key={index} title={doc.name} kind={doc.kind} host={doc.host} status={doc.state}
+        current={index===2} menuOpen={menu===index} onOpen={()=>{}} onMenu={()=>setMenu(menu===index?-1:index)}/>)}
+    </HoverDrawer>
+    <div className="gallery-drawer-tab"><HoverDrawer label="Your documents" open={false}>{null}</HoverDrawer></div>
+  </div>;
+}
+
 createRoot(document.getElementById('app')!).render(<App/>);

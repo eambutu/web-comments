@@ -59,6 +59,12 @@
   --wc-pdf: #a3261d;
   --wc-pdf-surface: #fdeceb;
 
+  /* Assistant marks, used only by Avatar through the agent registry */
+  --wc-agent-claude: #d97757;
+  --wc-agent-chatgpt: #1b1b1f;
+  --wc-agent-gemini: #3b78e7;
+  --wc-on-agent: #ffffff;
+
   /* Passages with comments on the saved page. */
   --wc-highlight: #fff1bf;
   --wc-highlight-line: #e0a21b;

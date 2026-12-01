@@ -1,11 +1,13 @@
 // Ranges can span lines and can live inside clipped, independently scrolling panes.
+// Rectangles are in the viewport of the range's own window, which can be a same-origin frame.
 export function visibleLine(range:Range,last=false):DOMRect|null {
   if (!range.startContainer.isConnected) return null;
-  let left=0,top=0,right=document.documentElement.clientWidth,bottom=window.innerHeight;
+  const doc=range.startContainer.ownerDocument!,view=doc.defaultView!;
+  let left=0,top=0,right=doc.documentElement.clientWidth,bottom=view.innerHeight;
   for (let node=range.commonAncestorContainer.nodeType===Node.ELEMENT_NODE
     ? range.commonAncestorContainer as Element : range.commonAncestorContainer.parentElement;
-    node && node!==document.documentElement;node=node.parentElement) {
-    const style=getComputedStyle(node);
+    node && node!==doc.documentElement;node=node.parentElement) {
+    const style=view.getComputedStyle(node);
     if (style.overflowX==='visible' && style.overflowY==='visible') continue;
     const box=node.getBoundingClientRect();
     if (style.overflowX!=='visible') { left=Math.max(left,box.left);right=Math.min(right,box.right); }
@@ -32,29 +34,49 @@ export function readingColumn(range:Range) {
   return node?.closest('p,li,h1,h2,h3,h4,h5,h6,pre,blockquote,td,th,article,main')?.getBoundingClientRect();
 }
 
-export function cardPosition(range:Range|null,height:number) {
-  const gap=8,viewport=document.documentElement.clientWidth;
-  let width=Math.min(320,viewport-2*gap);
+// Where a same-origin frame's viewport sits in the top window, and the part of it that is visible.
+export function frameOffset(view:Window):{x:number;y:number;clip:DOMRect} {
+  const frame=view===view.parent?null:view.frameElement as HTMLElement|null;
+  if (!frame) return {x:0,y:0,clip:new DOMRect(-1e6,-1e6,2e6,2e6)};
+  const outer=frameOffset(frame.ownerDocument.defaultView!);
+  const box=frame.getBoundingClientRect();
+  const x=outer.x+box.left+frame.clientLeft,y=outer.y+box.top+frame.clientTop;
+  const left=Math.max(outer.clip.left,x),top=Math.max(outer.clip.top,y);
+  const right=Math.min(outer.clip.right,x+frame.clientWidth),bottom=Math.min(outer.clip.bottom,y+frame.clientHeight);
+  return {x,y,clip:new DOMRect(left,top,Math.max(0,right-left),Math.max(0,bottom-top))};
+}
+export function translate(rect:DOMRect,view:Window):DOMRect|null {
+  const {x,y,clip}=frameOffset(view);
+  const moved=new DOMRect(rect.x+x,rect.y+y,rect.width,rect.height);
+  if (view===view.top) return moved;
+  const left=Math.max(moved.left,clip.left),top=Math.max(moved.top,clip.top);
+  const right=Math.min(moved.right,clip.right),bottom=Math.min(moved.bottom,clip.bottom);
+  return right>left && bottom>top ? new DOMRect(left,top,right-left,bottom-top) : null;
+}
+
+// The thread card sits beside the reading column when there is room, otherwise above or
+// below the passage. All boxes are in top-window coordinates.
+export function cardPosition(target:{line:DOMRect;last:DOMRect;column:DOMRect}|null,height:number,preferred=348) {
+  const gap=8,viewport=document.documentElement.clientWidth,screen=window.innerHeight;
+  let width=Math.min(preferred,viewport-2*gap);
   const clamp=(value:number,min:number,max:number)=>Math.max(min,Math.min(value,max));
-  height=Math.min(height,Math.max(48,window.innerHeight-2*gap));
-  let left=viewport-width-gap,top=window.innerHeight-height-50;
-  const anchor=range && visibleLine(range);
-  if (anchor) {
-    const column=readingColumn(range!)??anchor;
-    const rightSpace=viewport-column.right-2*gap,leftSpace=column.left-2*gap;
-    if (rightSpace>=240) {
-      width=Math.min(width,rightSpace);left=column.right+gap;top=anchor.top;
-    } else if (leftSpace>=240) {
-      width=Math.min(width,leftSpace);left=column.left-width-gap;top=anchor.top;
+  height=Math.min(height,Math.max(48,screen-2*gap));
+  let left=viewport-width-gap-12,top=screen-height-64;
+  if (target) {
+    const {line,last,column}=target;
+    const rightSpace=viewport-column.right-3*gap,leftSpace=column.left-3*gap;
+    if (rightSpace>=260) {
+      width=Math.min(width,rightSpace);left=column.right+2*gap;top=line.top;
+    } else if (leftSpace>=260) {
+      width=Math.min(width,leftSpace);left=column.left-width-2*gap;top=line.top;
     } else {
-      left=anchor.left;
-      const bottom=visibleLine(range!,true)?.bottom??anchor.bottom;
-      const above=anchor.top-2*gap,below=window.innerHeight-bottom-2*gap;
+      left=line.left;
+      const above=line.top-2*gap,below=screen-last.bottom-2*gap;
       const useBelow=below>=height || (above<height && below>=above);
       // Long threads scroll inside their card so the selected lines remain visible.
       height=Math.min(height,Math.max(96,useBelow?below:above));
-      top=useBelow?bottom+gap:anchor.top-height-gap;
+      top=useBelow?last.bottom+gap:line.top-height-gap;
     }
   }
-  return {left:clamp(left,gap,viewport-width-gap),top:clamp(top,gap,window.innerHeight-height-gap),width,height};
+  return {left:clamp(left,gap,viewport-width-gap),top:clamp(top,gap,screen-height-gap),width,height};
 }

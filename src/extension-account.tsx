@@ -81,7 +81,8 @@ export function ExtensionAccount({children,compact=false}:{children:(account:{db
       : <React.Fragment key={session.user.id}>{children({db,owner:session.user.id,origin:config.origin})}</React.Fragment>}
     {status && <p className="status" role="status">{status}</p>}
   </>;
-  if (compact) return content;
+  if (compact) return session && db && config ? content
+    : <section className="wc-surface wc-card wc-card-account" aria-label="Web Comments account">{content}</section>;
   return <SidePanel standalone busy={busy} onSignOut={db && session ? () => void act(async () => {
     const {error}=await db.auth.signOut();
     if (error) throw error;
