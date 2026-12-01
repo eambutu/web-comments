@@ -74,7 +74,10 @@ async function verify() {
     const {videoFiles=[],...snapshotResponse}=snapshot;
     const attachments=new Map(videoFiles.map(({video,body})=>[owner+'/media/'+video.digest+'.mp4',body]));
     let row;
-    let imports=0,downloads=0,videoDownloads=0;
+    // The import server keeps the serialized layout and stores it when the browser names it.
+    const heldJson=JSON.stringify(snapshotResponse.archive);
+    const heldDigest=createHash('sha256').update(heldJson).digest('hex');
+    let imports=0,downloads=0,videoDownloads=0,archiveUploads=0,heldStores=0;
     await page.routeWebSocket('**/realtime/v1/websocket*',()=>{});
     // Exercise the built Library and Supabase client against local API responses.
     await page.route('**/*',async route=>{
@@ -84,7 +87,16 @@ async function verify() {
       if (path==='/api/import') {
         imports++;
         assert.deepEqual(req.postDataJSON(),{url:url.href});
-        return json(snapshotResponse);
+        return json({...snapshotResponse,archiveDigest:heldDigest});
+      }
+      if (path==='/api/import/archive') {
+        heldStores++;
+        assert.equal(req.headers().authorization,'Bearer '+token);
+        const {digest,fingerprint}=req.postDataJSON();
+        assert.equal(digest,heldDigest,'the browser hashes the same layout text the server kept');
+        assert.match(fingerprint,/^[a-f0-9]{64}$/);
+        storage.set(owner+'/archives/'+fingerprint+'.json',heldJson);
+        return route.fulfill({status:204});
       }
       if (path==='/auth/v1/user') return json(user);
       if (path.startsWith('/storage/v1/object/')) {
@@ -98,6 +110,7 @@ async function verify() {
         }
         assert.match(key,new RegExp('^'+owner+'/archives/[a-f0-9]{64}\\.json$'));
         if (req.method()==='POST') {
+          archiveUploads++;
           const form=await new Response(req.postDataBuffer(),{headers:{'content-type':req.headers()['content-type']}}).formData();
           const blob=Array.from(form.values()).find(value=>value instanceof Blob);
           assert.ok(blob);
@@ -226,6 +239,8 @@ async function verify() {
     assert.equal(saved.filter(capture=>'snapshot_html' in capture).length,1);
     assert.match(saved[0].snapshot_html,/^<!--web-comments:saved-layout-text:1--><pre>/);
     assert.equal(storage.size,1);
+    assert.equal(heldStores,1,'the server stores the layout it kept');
+    assert.equal(archiveUploads,0,'the browser does not upload the layout again');
     await page.reload();
     await ready();
     // Every open thread keeps a highlight on the saved page.
