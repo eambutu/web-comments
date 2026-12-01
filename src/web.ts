@@ -4,6 +4,9 @@ import { createClient } from '@supabase/supabase-js';
 import { AccountForm } from './account-form';
 import { defaultServerOrigin, errorText, loadConfig, type Config } from './client';
 import { challengePattern, extensionSignInPath, handOffSession } from './extension-auth';
+import '@fontsource-variable/inter';
+import './ui/tokens.css';
+import './styles.css';
 
 const app = document.getElementById('app')!;
 const title = document.createElement('h1'); title.textContent='Web Comments';

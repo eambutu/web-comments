@@ -40,7 +40,6 @@ await Promise.all([
   cp('node_modules/pdfjs-dist/cmaps','dist/web/assets/cmaps',{recursive:true}),
   cp('node_modules/pdfjs-dist/standard_fonts','dist/web/assets/standard_fonts',{recursive:true}),
   cp('node_modules/pdfjs-dist/LICENSE','dist/web/assets/PDFJS-LICENSE'),
-  cp('src/styles.css','dist/web/assets/styles.css'),
 ]);
 
 const extensionFiles = await readdir('dist/extension',{recursive:true,withFileTypes:true});

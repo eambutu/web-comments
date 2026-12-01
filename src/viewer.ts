@@ -1,5 +1,6 @@
 import { errorText, extensionClient, upload, type Config } from './client';
 import { pdfDocument } from './pdf-document';
+import './ui/tokens.css';
 import './viewer.css';
 
 const source = new URL(location.href).searchParams.get('url') ?? '';

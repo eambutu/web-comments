@@ -1,3 +1,3 @@
+/* Injected into publisher pages, which have no Web Comments tokens. In-page highlights get their colors
+   from src/ui/tokens.css through the comment layer; this rule serves the side panel. */
 ::highlight(web-comments) { background-color:#ffe18a; color:#222; }
-::highlight(web-comments-inline) { background-color:#ffdf87; color:#28221a; }
-::highlight(web-comments-inline-draft) { background-color:#fff0b4; color:#28221a; }

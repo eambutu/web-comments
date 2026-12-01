@@ -73,6 +73,9 @@
   --wc-highlight-text: #222222;
   --wc-highlight-draft: #dfe3ff;
   --wc-highlight-draft-text: #1c2050;
+  --wc-pdf-marker: rgba(255, 199, 44, .33);
+  --wc-pdf-selection: rgba(94, 155, 234, .46);
+  --wc-pdf-sheet-shadow: 0 3px 15px #10161b;
 
   /* Spacing steps */
   --wc-space-1: 2px;
