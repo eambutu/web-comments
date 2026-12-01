@@ -167,6 +167,9 @@ try {
       step('saved layout mounted');
       if (process.env.VISUAL_DEBUG) step(JSON.stringify(await frame.evaluate(()=>[...document.querySelectorAll('video')].map(v=>({poster:v.getAttribute('poster')?.length,src:v.src.slice(0,30),ready:v.readyState,size:[v.clientWidth,v.clientHeight]})))));
       await scrollThrough(frame,saved);
+      // Script figures start as they scroll near and grow their slots when they first draw.
+      // Wait for them so later anchors are not pushed down after scrolling into place.
+      await saved.waitForFunction(()=>[...document.querySelectorAll('iframe.archive-figure')].every(o=>o.style.opacity===''),null,{timeout:10000}).catch(()=>{});
 
       for (const [position,{selector,index=0,maxDiff=0.08}] of site.visual.entries()) {
         const entry={selector:selector+(index?' #'+(index+1):''),maxDiff};

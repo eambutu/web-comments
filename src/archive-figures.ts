@@ -3,7 +3,9 @@ import type { ArchiveFigure } from '../shared/article-archive';
 // Script-drawn figures run in their own sandboxed frames, layered by the library page over
 // slots in the scriptless saved layout. The saved frame cannot host them itself: a nested
 // frame would inherit its no-scripts sandbox. Until a figure reports its size, or if it
-// navigates or never starts, the slot's placeholder links to the original page.
+// navigates or never starts, the slot's placeholder links to the original page. A figure
+// is never given up for being slow: Chromium pauses rendering in offscreen cross-origin
+// frames, so a figure started ahead of the viewport may only draw once it scrolls in.
 export function mountFigures(frame:HTMLIFrameElement,shell:HTMLElement,figures:ArchiveFigure[]) {
   const doc=frame.contentDocument!;
   const win=doc.defaultView!;
@@ -31,7 +33,10 @@ export function mountFigures(frame:HTMLIFrameElement,shell:HTMLElement,figures:A
     overlay.setAttribute('sandbox','allow-scripts');
     overlay.referrerPolicy='no-referrer';
     overlay.src='/figure-frame';
-    overlay.style.visibility='hidden';
+    // Transparent rather than hidden: Chromium never renders a hidden cross-origin frame,
+    // so its size observer would never report and the figure would never appear.
+    overlay.style.opacity='0';
+    overlay.style.pointerEvents='none';
     let loads=0,live=false;
     function stop() {
       overlay.remove();
@@ -47,7 +52,8 @@ export function mountFigures(frame:HTMLIFrameElement,shell:HTMLElement,figures:A
       if (!Number.isFinite(height) || height<=0 || height>4000) return;
       if (!live) {
         live=true;
-        overlay.style.visibility='';
+        overlay.style.opacity='';
+        overlay.style.pointerEvents='';
         for (const child of slot.children) (child as HTMLElement).style.visibility='hidden';
       }
       slot.style.height=height+'px';
@@ -58,7 +64,6 @@ export function mountFigures(frame:HTMLIFrameElement,shell:HTMLElement,figures:A
       if (++loads>1) { stop();return; }
       const css=figure.cssFrom===undefined?figure.css:figures[figure.cssFrom]?.css ?? '';
       overlay.contentWindow?.postMessage({token,...figure,css},'*');
-      setTimeout(()=>{ if (!live) stop(); },5000);
     });
     window.addEventListener('message',receive);
     overlays.push({slot,overlay,stop});
