@@ -40,7 +40,9 @@ function Card() {
     document.addEventListener('keydown',escape);
     return ()=>{live=false;size.disconnect();document.removeEventListener('keydown',escape);port.current?.disconnect();};
   },[send]);
-  if (!source || view.type==='closed') return null;
+  // The conversation stays mounted while the card is closed: it reads the threads that
+  // the page highlights. The page hides this frame until a card opens.
+  if (!source) return null;
   return <ExtensionAccount compact>{({db,owner})=>
     <AccountConversation key={owner+source} {...{db,owner,source,view,missing,send,setView,resolveRequests}}/>}</ExtensionAccount>;
 }
