@@ -5,7 +5,8 @@ import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { createReviewServer, referenceId, resolvePage, readContent, readComments, postReply } from '../dist/review.js';
+import { createReviewServer, referenceId, resolvePage, readContent, readComments, postReply as postReplyAs, acknowledgeThreads, listPending } from '../dist/review.js';
+const postReply = (db,review,comment,body) => postReplyAs(db,review,comment,body,{agent:'Claude'});
 
 const owner = randomUUID();
 const other = randomUUID();
@@ -75,6 +76,7 @@ before(async () => {
   await client.exec(await readFile(new URL('../supabase/migrations/20261126174323_web_comments_username_auth_metadata.sql',import.meta.url),'utf8'));
   await client.exec(await readFile(new URL('../supabase/migrations/20261127091651_web_comments_library.sql',import.meta.url),'utf8'));
   await client.exec(await readFile(new URL('../supabase/migrations/20261128013054_remove_library_source.sql',import.meta.url),'utf8'));
+  await client.exec(await readFile(new URL('../supabase/migrations/20261201060000_web_comments_ai_requests.sql',import.meta.url),'utf8'));
   await client.query('insert into auth.users(id) values($1),($2)',[owner,other]);
 });
 after(async () => { await client.close(); });
@@ -90,7 +92,7 @@ test('MCP guides bare links into one coordinated review and offers a reusable pr
     assert.match(client.getInstructions(),/Fetch document and comment chunks in parallel/);
     assert.match(client.getInstructions(),/one coordinator/);
     const {tools} = await client.listTools();
-    assert.match(tools.find(tool=>tool.name==='resolve_page').description,/answer its pending @AI questions/);
+    assert.match(tools.find(tool=>tool.name==='resolve_page').description,/reply to its pending comments/);
     const {prompts} = await client.listPrompts();
     assert.ok(prompts.some(prompt=>prompt.name==='review_web_comments'));
     const reference = origin+'/p/'+randomUUID();
@@ -258,7 +260,7 @@ test('isolated pages and fixed review streams, including prior and resolved mess
   await assert.rejects(postReply(first,review.review_id,question.id,'Only content'),/Fetch both/);
   const discussion = await walk(async cursor=>readComments(first,review.review_id,cursor));
   assert.ok(discussion.length>1);
-  assert.deepEqual(discussion.flatMap(x=>x.pending_question_ids),[question.id]);
+  assert.deepEqual(discussion.flatMap(x=>x.pending_comment_ids),[question.id]);
   const items = discussion.flatMap(x=>x.items);
   assert.equal(items.find(x=>x.id===note.id).body,note.body);
   assert.equal(items.find(x=>x.id===note.thread_id).resolved,true);
@@ -274,10 +276,10 @@ test('isolated pages and fixed review streams, including prior and resolved mess
   assert.equal(retry.already_answered,true);
   const fresh = await resolvePage(first,page.page_id);
   const more = await walk(async cursor=>readComments(first,fresh.review_id,cursor));
-  assert.deepEqual(more.flatMap(x=>x.pending_question_ids),[followUp.id]);
+  assert.deepEqual(more.flatMap(x=>x.pending_comment_ids),[followUp.id]);
   assert.match(more.flatMap(x=>x.items).find(x=>x.id===reply.reply_id).body,/final section/);
   const secondItems = await walk(async cursor=>readComments(first,second.review_id,cursor));
-  assert.deepEqual(secondItems.flatMap(x=>x.pending_question_ids),[question2.id]);
+  assert.deepEqual(secondItems.flatMap(x=>x.pending_comment_ids),[question2.id]);
   assert.equal((await db.query('select count(*) as count from wc_messages where reply_to=$1',[question.id])).rows[0].count,1);
 });
 
@@ -337,4 +339,90 @@ test('incomplete reviews and row-level ownership block writes',async () => {
   } finally {
     await client.exec("reset role; select set_config('test.jwt','{}',false)");
   }
+});
+
+async function asOwner(task) {
+  await account(owner);
+  await client.exec('set role authenticated');
+  try { return await task(); } finally { await client.exec("reset role; select set_config('test.jwt','{}',false)"); }
+}
+async function library(url,body) {
+  const {rows:[row]}=await db.query("select wc_save_import($1,'Doc','html',$2,$2,true,'',$3,null,null,$4) as page",
+    [url,digest(body),body,'<p>'+body+'</p>']);
+  return row.page;
+}
+const activity = async page => (await db.query('select * from wc_library_activity() where page_id=$1',[page.page_id])).rows[0];
+
+test('every comment asks for an AI reply by default, and only the latest open message is pending',async () => {
+  const page = await asOwner(()=>library('https://example.com/ai-requests','Requests document'));
+  const {first:asked,skipped,earlier,later} = await asOwner(async ()=>{
+    const first = await add(page,'No @ mention needed.');
+    const skipped = await add(page,'Just a note.');
+    await db.query('select wc_set_ai_request($1,false)',[skipped.id]);
+    const earlier = await add(page,'First question in a thread.');
+    const later = await add(page,'A follow-up replaces it.',earlier.thread_id);
+    return {first,skipped,earlier,later};
+  });
+  assert.equal(asked.question,true);
+  const review = await resolvePage(first,page.page_id);
+  await walk(cursor=>readContent(first,review.review_id,cursor));
+  const discussion = await walk(cursor=>readComments(first,review.review_id,cursor));
+  assert.deepEqual(new Set(discussion.flatMap(x=>x.pending_comment_ids)),new Set([asked.id,later.id]));
+  assert.ok(![skipped.id,earlier.id].some(id=>discussion.flatMap(x=>x.pending_comment_ids).includes(id)));
+  await asOwner(async ()=>{
+    assert.deepEqual(await activity(page),{page_id:page.page_id,open_threads:3,pending_threads:2,
+      waiting:true,responding:false,unseen_reply:false});
+    await client.query(`select set_config('test.jwt','{"client_id":"test"}',false)`);
+    await assert.rejects(db.query('select wc_set_ai_request($1,true)',[skipped.id]),/Extension session required/);
+  });
+  await assert.rejects(asOwner(async ()=>{ await account(other);await db.query('select wc_set_ai_request($1,true)',[skipped.id]); }),/Comment not found/);
+});
+
+test('acknowledging shows the AI responding, and a reply names its agent and turns into an unseen reply',async () => {
+  const page = await asOwner(()=>library('https://example.com/acknowledge','Acknowledged document'));
+  const question = await asOwner(()=>add(page,'What does this mean?'));
+  const review = await resolvePage(first,page.page_id);
+  await assert.rejects(acknowledgeThreads(first,review.review_id,[question.id]),/Fetch both/);
+  await walk(cursor=>readContent(first,review.review_id,cursor));
+  await walk(cursor=>readComments(first,review.review_id,cursor));
+  const stranger = randomUUID();
+  const ack = await acknowledgeThreads(first,review.review_id,[question.id,stranger]);
+  assert.deepEqual(ack.acknowledged_comment_ids,[question.id]);
+  assert.deepEqual(ack.ignored_comment_ids,[stranger]);
+  await assert.rejects(acknowledgeThreads(secondAccount,review.review_id,[question.id]),/Review not found/);
+  await asOwner(async ()=>{
+    const state = await activity(page);
+    assert.equal(state.waiting,false);
+    assert.equal(state.responding,true);
+    // An acknowledgement older than ten minutes falls back to waiting.
+    await client.exec('reset role');
+    await db.query("update wc_threads set ai_acknowledged_at=now()-interval '11 minutes' where id=$1",[question.thread_id]);
+    await client.exec('set role authenticated');
+    assert.equal((await activity(page)).waiting,true);
+  });
+  await assert.rejects(postReplyAs(first,review.review_id,question.id,'Bad link',{agent:'Claude',chatUrl:'http://insecure.example'}),/https chat URL/);
+  const reply = await postReplyAs(first,review.review_id,question.id,'It means this.',{agent:'Claude',chatUrl:'https://claude.ai/chat/abc'});
+  const {rows:[saved]} = await db.query('select agent,chat_url from wc_messages where id=$1',[reply.reply_id]);
+  assert.deepEqual(saved,{agent:'Claude',chat_url:'https://claude.ai/chat/abc'});
+  assert.equal((await db.query('select ai_acknowledged_at from wc_threads where id=$1',[question.thread_id])).rows[0].ai_acknowledged_at,null);
+  await asOwner(async ()=>{
+    assert.deepEqual(await activity(page),{page_id:page.page_id,open_threads:1,pending_threads:0,
+      waiting:false,responding:false,unseen_reply:true});
+    await db.query('select wc_mark_thread_seen($1)',[question.thread_id]);
+    assert.equal((await activity(page)).unseen_reply,false);
+    // A new comment in the same thread asks for the next reply.
+    await add(page,'Thanks, and one more thing?',question.thread_id);
+    assert.equal((await activity(page)).waiting,true);
+  });
+});
+
+test('assistants can find pages with waiting comments without a link',async () => {
+  const page = await asOwner(()=>library('https://example.com/list-pending','Listed document'));
+  await asOwner(()=>add(page,'Waiting for a reply.'));
+  const {pages} = await listPending(first,origin);
+  const listed = pages.find(item=>item.page_id===page.page_id);
+  assert.equal(listed.pending_comments,1);
+  assert.equal(listed.link,origin+'/p/'+page.page_id);
+  assert.ok(!(await listPending(secondAccount,origin)).pages.some(item=>item.page_id===page.page_id));
+  await assert.rejects(listPending(reviewClient(owner,false),origin),/OAuth session is required/);
 });

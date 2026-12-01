@@ -6,6 +6,7 @@ import { createClient } from '@supabase/supabase-js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { createReviewServer } from './review';
+import { mcpAuthConfig, verifyMcpToken } from './mcp-auth';
 import { ImportAudit, ImportError, importDocument } from './import-document';
 import { archivePolicy, figurePolicy, videoPath } from '../shared/article-archive';
 import { upload } from '../shared/snapshot-storage';
@@ -18,7 +19,7 @@ function env(key: string) {
 const origin = new URL(process.env.PUBLIC_ORIGIN || process.env.RENDER_EXTERNAL_URL || env('PUBLIC_ORIGIN')).origin;
 const supabaseUrl = new URL(env('SUPABASE_URL')).origin;
 const publishableKey = env('SUPABASE_PUBLISHABLE_KEY');
-const clientId = process.env.MCP_OAUTH_CLIENT_ID || null;
+const mcpAuth = mcpAuthConfig(process.env,supabaseUrl,origin);
 const authOptions = {persistSession:false,autoRefreshToken:false};
 const publicDb = createClient(supabaseUrl,publishableKey,{auth:authOptions});
 const accountInput = z.object({
@@ -47,7 +48,7 @@ app.get('/healthz', async (_req,res) => {
 });
 app.get('/config.json', (_req,res) => {
   res.set('Cache-Control','no-store');
-  res.json({supabaseUrl,publishableKey,origin,clientId});
+  res.json({supabaseUrl,publishableKey,origin,mcpEnabled:mcpAuth.enabled,mcpClientIds:mcpAuth.allowedClients});
 });
 // Keep older clients able to sign into accounts created with usernames.
 app.post('/auth/username-login', async (req,res) => {
@@ -190,8 +191,8 @@ app.get(['/oauth/consent','/library','/playground','/signup','/sign-in','/extens
 });
 
 app.all('/mcp', async (req,res) => {
-  if (!clientId) {
-    res.status(503).json({error:'The ChatGPT OAuth connection has not been configured.'});
+  if (!mcpAuth.enabled) {
+    res.status(503).json({error:'AI assistant connections are turned off on this server. Set MCP_ENABLED=true.'});
     return;
   }
   const token = req.get('authorization')?.match(/^Bearer (\S+)$/i)?.[1];
@@ -199,14 +200,13 @@ app.all('/mcp', async (req,res) => {
     auth:authOptions,
     global:{headers:{Authorization:`Bearer ${token ?? ''}`}},
   });
-  const auth = token ? await supabase.auth.getClaims(token) : null;
-  const claims = auth?.data?.claims;
-  const user = claims && token && claims.client_id === clientId ? (await supabase.auth.getUser(token)).data.user : null;
-  if (!user || claims?.client_id !== clientId
-      || claims?.iss !== supabaseUrl + '/auth/v1' || claims?.role !== 'authenticated'
-      || claims?.aud !== 'authenticated' || claims?.sub !== user.id) {
+  const access = await verifyMcpToken(mcpAuth,token,{
+    claims:async value => (await supabase.auth.getClaims(value)).data?.claims ?? null,
+    user:async value => (await supabase.auth.getUser(value)).data.user,
+  });
+  if (!access) {
     res.set('WWW-Authenticate', `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`);
-    res.status(401).json({error:'A Web Comments OAuth token for the configured client is required.'});
+    res.status(401).json({error:'Sign in through a Web Comments OAuth connection to use this server.'});
     return;
   }
   const server = createReviewServer(supabase,origin);

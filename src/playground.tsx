@@ -211,7 +211,7 @@ function AccountPanel({view,kind,initialSignUp,inline}:{view:PlaygroundView|null
     {status && <p className="status" role="status">{status}</p>}
     {config && db && session!==undefined ? store && session
       ? <>
-        {!config.clientId && <p className="playground-help">ChatGPT replies will be available after the connection is set up.</p>}
+        {!config.mcpEnabled && <p className="playground-help">AI replies will be available after an assistant connection is set up.</p>}
         {view && <DocumentPanel key={account+':'+kind} store={store} view={view} pageLink={id=>config.origin+'/p/'+id}/>}
       </>
       : <AccountForm db={db} initialSignUp={initialSignUp}/>
