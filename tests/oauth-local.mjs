@@ -139,12 +139,14 @@ try {
     assert.deepEqual(comments.pending_comment_ids,[question]);
     return started;
   });
-  await step('acknowledge_threads and post_reply save a named reply',async ()=>{
+  await step('acknowledge_threads and post_replies save a named reply once',async ()=>{
     const ack=await call('acknowledge_threads',{review_id:review.review_id,comment_ids:[question]});
     assert.deepEqual(ack.acknowledged_comment_ids,[question]);
-    const reply=await call('post_reply',{review_id:review.review_id,comment_id:question,body:'About 2 °C in the shade.',
+    const {results:[reply]}=await call('post_replies',{review_id:review.review_id,replies:[{comment_id:question,body:'About 2 °C in the shade.'}],
       agent:'Claude',chat_url:'https://claude.ai/chat/test'});
     const {data,error}=await browser.from('wc_messages').select('role,agent,chat_url').eq('id',reply.reply_id).single();
+    const again=await call('post_reply',{review_id:review.review_id,comment_id:question,body:'Changed',agent:'Claude'});
+    assert.equal(again.already_answered,true);
     if (error) throw error;
     assert.deepEqual(data,{role:'assistant',agent:'Claude',chat_url:'https://claude.ai/chat/test'});
   });

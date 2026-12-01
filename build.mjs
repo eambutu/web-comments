@@ -7,9 +7,14 @@ const define = {DEFAULT_WEB_COMMENTS_ORIGIN:JSON.stringify(publicAddress ? new U
 
 await rm('dist', {recursive:true,force:true});
 await mkdir('dist/extension', {recursive:true});
+// `import css from './ui/ui.css?text'` gives a stylesheet as a string, for shadow roots.
+const cssText={name:'css-text',setup(build) {
+  build.onResolve({filter:/\.css\?text$/},args=>({path:new URL(args.path.slice(0,-5),'file://'+args.resolveDir+'/').pathname,namespace:'css-text'}));
+  build.onLoad({filter:/.*/,namespace:'css-text'},async args=>({contents:'export default '+JSON.stringify(await readFile(args.path,'utf8')),loader:'js'}));
+}};
 const bundle = (entryPoints, outdir, options={}) => build({
   entryPoints,outdir,bundle:true,target:'chrome120',loader:{'.woff':'file','.woff2':'file','.ttf':'file'},
-  logLevel:'warning',...options,
+  logLevel:'warning',plugins:[cssText],...options,
 });
 await Promise.all([
   bundle(['src/background.ts','src/content.ts'],'dist/extension',{format:'iife',define}),
