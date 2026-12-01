@@ -7,6 +7,7 @@ export const archivePolicy="default-src 'none'; script-src 'none'; style-src 'un
 export type ArchiveVideo={digest:string;bytes:number};
 export type ReadArchiveVideo=(video:ArchiveVideo)=>Promise<Blob>;
 export const videoPath=(owner:string,digest:string)=>owner+'/media/'+digest+'.mp4';
+export const archivePath=(owner:string,fingerprint:string)=>owner+'/archives/'+fingerprint+'.json';
 
 // A figure drawn by the publisher's inline script. Saved layout runs the script
 // in a separate sandboxed frame without network access or the library's origin.

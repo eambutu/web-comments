@@ -8,7 +8,8 @@ import { z } from 'zod';
 import { createReviewServer } from './review';
 import { mcpAuthConfig, verifyMcpToken } from './mcp-auth';
 import { ImportAudit, ImportError, importDocument } from './import-document';
-import { archivePolicy, figurePolicy, videoPath } from '../shared/article-archive';
+import { HeldArchives } from './held-archives';
+import { archivePath, archivePolicy, figurePolicy, videoPath } from '../shared/article-archive';
 import { upload } from '../shared/snapshot-storage';
 
 function env(key: string) {
@@ -78,18 +79,28 @@ app.post('/auth/username-login', async (req,res) => {
   res.status(502).json({error:'Sign-in is temporarily unavailable. Try again shortly.'});
 });
 const activeImports=new Set<string>();
-app.post('/api/import', async (req,res) => {
+const heldArchives=new HeldArchives();
+async function importer(req:express.Request,res:express.Response) {
   res.set('Cache-Control','no-store');
   const token=req.get('authorization')?.match(/^Bearer (\S+)$/i)?.[1];
   if (!token || token.length>16000) {
     res.status(401).json({error:'Sign in to import a document.'});
-    return;
+    return null;
   }
   const {data:{user}}=await publicDb.auth.getUser(token);
   if (!user || user.is_anonymous || !user.email_confirmed_at) {
     res.status(401).json({error:'Sign in with a confirmed email to import a document.'});
-    return;
+    return null;
   }
+  const db=createClient(supabaseUrl,publishableKey,{
+    auth:authOptions,global:{headers:{Authorization:'Bearer '+token}},
+  });
+  return {user,db};
+}
+app.post('/api/import', async (req,res) => {
+  const account=await importer(req,res);
+  if (!account) return;
+  const {user,db}=account;
   // Older clients also send a layout mode. Every import now builds the saved layout.
   const input=z.object({url:z.string().trim().min(1).max(2048)}).safeParse(req.body);
   if (!input.success) {
@@ -113,20 +124,21 @@ app.post('/api/import', async (req,res) => {
     if (result.kind==='pdf') {
       res.type('application/pdf').set('X-Web-Comments-Source',result.url).send(result.body);
     } else {
-      const {videoFiles,...snapshot}=result;
+      const {videoFiles,archive,...snapshot}=result;
       if (videoFiles?.length) {
-        const db=createClient(supabaseUrl,publishableKey,{
-          auth:authOptions,global:{headers:{Authorization:'Bearer '+token}},
-        });
         try {
-          await audit.time('videoUpload',(async ()=>{
-            for (const {video,body} of videoFiles) await upload(db,videoPath(user.id,video.digest),body,'video/mp4');
-          })());
+          await audit.time('videoUpload',Promise.all(videoFiles.map(({video,body})=>
+            upload(db,videoPath(user.id,video.digest),body,'video/mp4'))));
         } catch {
           throw new ImportError('Could not save the private video attachments. Try importing the link again.',502);
         }
       }
-      const json=JSON.stringify(snapshot);
+      // Serialize the layout once. The browser hashes this same text, and the server
+      // keeps it so the browser does not have to upload it again (see /api/import/archive).
+      const archiveJson=JSON.stringify(archive);
+      const archiveDigest=heldArchives.hold(user.id,archiveJson);
+      const rest=JSON.stringify(archiveDigest?{...snapshot,archiveDigest}:snapshot);
+      const json='{"archive":'+archiveJson+','+rest.slice(1);
       audit.timing.responseBytes=Buffer.byteLength(json);
       res.type('application/json').send(json);
     }
@@ -140,6 +152,32 @@ app.post('/api/import', async (req,res) => {
     audit.timing.cpu=Math.round((used.user+used.system)/1000);
     logImport(input.data.url,outcome,Date.now()-started,audit);
   }
+});
+// Stores the layout the server kept from the import, under the name the browser computed
+// after rendering it. A 404 tells the browser to upload the layout itself.
+app.post('/api/import/archive', async (req,res) => {
+  const account=await importer(req,res);
+  if (!account) return;
+  const {user,db}=account;
+  const input=z.object({digest:z.string().regex(/^[a-f0-9]{64}$/),fingerprint:z.string().regex(/^[a-f0-9]{64}$/)}).safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({error:'Name a held layout and its fingerprint.'});
+    return;
+  }
+  const body=heldArchives.take(user.id,input.data.digest);
+  if (!body) {
+    res.status(404).json({error:'This layout is no longer held. Upload it from the browser.'});
+    return;
+  }
+  const started=Date.now();
+  try {
+    await upload(db,archivePath(user.id,input.data.fingerprint),body,'application/json');
+  } catch {
+    res.status(502).json({error:'Could not save the layout. Upload it from the browser.'});
+    return;
+  }
+  console.log('import archive '+JSON.stringify({bytes:body.length,ms:Date.now()-started}));
+  res.status(204).end();
 });
 function logImport(url:string,outcome:string,ms:number,audit:ImportAudit) {
   let source='(invalid URL)';

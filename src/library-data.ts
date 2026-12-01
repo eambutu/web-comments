@@ -137,9 +137,10 @@ export async function fetchSnapshot(db:SupabaseClient,url:string):Promise<Snapsh
     if (!source) throw new Error('The import did not return a source URL.');
     return {kind:'pdf',source,title:'PDF document',bytes:await response.blob()};
   }
-  const {url:source,title,html,complete,note,archive}=await response.json();
+  const {url:source,title,html,complete,note,archive,archiveDigest}=await response.json();
   return {kind:'html',source,title,html:sanitizeArticle(html),complete,note,
-    archive:isArticleArchive(archive)?await prepareArchive(archive,db,session.user.id):undefined};
+    archive:isArticleArchive(archive)?await prepareArchive(archive,db,session.user.id,
+      typeof archiveDigest==='string'?archiveDigest:undefined):undefined};
 }
 
 export async function saveLibrarySnapshot(db:SupabaseClient,owner:string,capture:Capture,snapshot:Snapshot) {

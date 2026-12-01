@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { isArticleArchive, maxArchiveBytes, videoPath, type ArticleArchive, type ReadArchiveVideo } from '../shared/article-archive';
+import { archivePath, isArticleArchive, maxArchiveBytes, videoPath, type ArticleArchive, type ReadArchiveVideo } from '../shared/article-archive';
 import { hash } from './model';
 import { upload } from './client';
 
@@ -8,10 +8,12 @@ export type SavedArchive={
   digest:string;
   file:Blob;
   path?:string;
+  // Set when the import server kept these exact bytes and can store them itself.
+  held?:boolean;
   readVideo:ReadArchiveVideo;
 };
 
-export const archivePath=(owner:string,fingerprint:string)=>owner+'/archives/'+fingerprint+'.json';
+export { archivePath };
 
 function videoReader(db:SupabaseClient,owner:string):ReadArchiveVideo {
   return async video=>{
@@ -21,15 +23,34 @@ function videoReader(db:SupabaseClient,owner:string):ReadArchiveVideo {
   };
 }
 
-export async function prepareArchive(bundle:ArticleArchive,db:SupabaseClient,owner:string):Promise<SavedArchive> {
+export async function prepareArchive(bundle:ArticleArchive,db:SupabaseClient,owner:string,heldDigest?:string):Promise<SavedArchive> {
   const serialized=JSON.stringify(bundle);
-  return {bundle,digest:await hash(serialized),file:new Blob([serialized],{type:'application/json'}),readVideo:videoReader(db,owner)};
+  const digest=await hash(serialized);
+  return {bundle,digest,file:new Blob([serialized],{type:'application/json'}),held:heldDigest===digest,readVideo:videoReader(db,owner)};
+}
+
+// Ask the import server to store the layout it kept, which saves uploading megabytes
+// from the browser. Any failure falls back to the browser upload.
+async function storeHeld(db:SupabaseClient,fingerprint:string,archive:SavedArchive) {
+  if (!archive.held) return false;
+  archive.held=false;
+  try {
+    const {data:{session}}=await db.auth.getSession();
+    if (!session) return false;
+    const response=await fetch('/api/import/archive',{
+      method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},
+      body:JSON.stringify({digest:archive.digest,fingerprint}),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function storeArchive(db:SupabaseClient,owner:string,fingerprint:string,archive:SavedArchive) {
   const path=archivePath(owner,fingerprint);
   if (archive.path!==path) {
-    await upload(db,path,archive.file);
+    if (!await storeHeld(db,fingerprint,archive)) await upload(db,path,archive.file);
     archive.path=path;
   }
 }

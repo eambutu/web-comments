@@ -157,14 +157,17 @@ export function finishFigures(figures:PreparedFigure[],sheets:string[]):ArchiveF
       kept.append(root.nodes);
     }
     const text=kept.toString();
+    // Compute the text outside each rule once. Embedded fonts make it megabytes long.
+    const outsideFaces=text.toLowerCase().replace(/@font-face\s*{[^}]*}/g,'');
+    const outsideKeyframes=text.replace(/@[\w-]*keyframes[^{]*{(?:[^{}]*{[^}]*})*[^}]*}/g,'');
     kept.walkAtRules(/^font-face$/i,face=>{
       let family='';
       face.walkDecls(/^font-family$/i,decl=>{ family=decl.value.replace(/^['"]|['"]$/g,'').toLowerCase(); });
-      if (!family || !text.toLowerCase().replace(/@font-face\s*{[^}]*}/g,'').includes(family)) face.remove();
+      if (!family || !outsideFaces.includes(family)) face.remove();
     });
     kept.walkAtRules(/keyframes$/i,frames=>{
       const name=frames.params.trim();
-      if (!text.replace(/@[\w-]*keyframes[^{]*{(?:[^{}]*{[^}]*})*[^}]*}/g,'').includes(name)) frames.remove();
+      if (!outsideKeyframes.includes(name)) frames.remove();
     });
     let removed=true;
     while (removed) {
