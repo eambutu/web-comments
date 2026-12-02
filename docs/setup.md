@@ -98,7 +98,7 @@ The shared installation uses the `main` branch of [eambutu/web-comments](https:/
 
 ## Connect AI assistants
 
-The browser library and extension work without an MCP connection. Claude, ChatGPT and Gemini CLI connect to `https://YOUR-APP-ORIGIN/mcp` through the Supabase OAuth server, each registering its own client. The [README](../README.md#ask-an-ai-assistant-to-reply) has the steps for each app.
+The browser library and extension work without an MCP connection. Claude, ChatGPT, the Gemini app and Gemini CLI connect to `https://YOUR-APP-ORIGIN/mcp` through the Supabase OAuth server, each registering its own client. The [README](../README.md#ask-an-ai-assistant-to-reply) has the steps for each app.
 
 1. In the Supabase dashboard, open **Authentication > OAuth Server**. Turn it on, set the **Site URL** to the app's public HTTPS origin and the **Authorization Path** to `/oauth/consent`.
 2. On the same page, turn on **Dynamic client registration** so each assistant can register itself. Without it, register one client per app with the redirect URI the app shows, and list their IDs in `MCP_OAUTH_CLIENT_IDS`.
