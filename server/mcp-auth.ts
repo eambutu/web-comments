@@ -1,5 +1,5 @@
 // Access checks for /mcp. Any assistant that registered with our Supabase OAuth server
-// (Claude, ChatGPT, Gemini CLI…) can connect, as long as the token belongs to a signed-in
+// (Claude, ChatGPT, Gemini, Gemini CLI…) can connect, as long as the token belongs to a signed-in
 // user. MCP_OAUTH_CLIENT_IDS can narrow that to a fixed list of client IDs.
 
 export type McpAuthConfig = {

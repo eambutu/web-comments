@@ -1,6 +1,6 @@
 # Web Comments
 
-Web Comments lets you save a webpage or PDF, comment on any passage, and get replies from the AI assistant you already use. The saved page fills the screen and comments live on it, in the web library and in the Chrome extension alike. Claude, ChatGPT and Gemini CLI can connect at the same time, read a saved page with its discussion, and reply under each comment.
+Web Comments lets you save a webpage or PDF, comment on any passage, and get replies from the AI assistant you already use. The saved page fills the screen and comments live on it, in the web library and in the Chrome extension alike. Claude, ChatGPT and Gemini (the app or Gemini CLI) can connect at the same time, read a saved page with its discussion, and reply under each comment.
 
 | Start here | What you can do |
 |---|---|
@@ -57,7 +57,7 @@ This mode works on selectable text in the top-level webpage. Use the Chrome side
 ## Ask an AI assistant to reply
 
 1. Comment as usual. Each comment waits for an AI reply unless you skipped it.
-2. In Claude, ChatGPT or Gemini CLI with Web Comments connected, paste the page's share link, or just ask it to reply to your Web Comments. Without a link, the assistant lists the pages with waiting comments.
+2. In Claude, ChatGPT or Gemini with Web Comments connected, paste the page's share link, or just ask it to reply to your Web Comments. Without a link, the assistant lists the pages with waiting comments.
 3. The assistant reads the saved page and its threads, marks the threads it is answering (the drawer shows a yellow spinner), and posts its replies together. Each reply shows the assistant's name.
 
 The server lets any app that registers with the Supabase OAuth server connect, after you approve it on a consent page that names the app. The [setup guide](docs/setup.md#connect-ai-assistants) covers the server side.
@@ -72,11 +72,24 @@ Free plans allow one custom connector. On Team and Enterprise, an Owner adds it.
 
 ### Connect ChatGPT
 
-1. Turn on **Settings > Apps & Connectors > Advanced > Developer mode**. Developer mode and write tools depend on your plan and workspace.
-2. Create an app with the URL `https://web-comments-rysl.onrender.com/mcp` and OAuth authentication.
+1. Open **Settings > Apps > Advanced settings** and turn on **Developer mode**. On Business, Enterprise and Edu, a workspace admin enables Developer mode first, and only admins and owners can add apps on Business.
+2. Click **Create app**, enter `https://web-comments-rysl.onrender.com/mcp` as the MCP server URL, and choose OAuth authentication.
 3. Sign in to Web Comments on the consent page and click **Allow**.
+4. In a chat, choose **Developer mode** from the **+** menu and select Web Comments.
 
 ChatGPT asks before every write and can remember the approval for the current conversation only. A review takes about two approvals: one to mark the threads, one to post all replies.
+
+### Connect Gemini
+
+The Gemini app connects custom MCP servers as custom Connected Apps. You need a personal Google Account, to be 18 or over and in the US, to use Gemini in English, and to have Gemini History turned on.
+
+1. On a computer, go to [gemini.google.com](https://gemini.google.com). Custom apps can only be added in the web app.
+2. Click **Settings**, then **Connected Apps**. If you don't see **Connected Apps**, click **Personal Intelligence** first, then **Connected Apps**.
+3. Under **Custom apps**, click **Add a custom app**.
+4. Enter `https://web-comments-rysl.onrender.com/mcp` and click **Next**. Leave **Advanced features** alone: Web Comments supports Dynamic Client Registration, so no client ID or secret is needed.
+5. Sign in to Web Comments on the consent page and click **Allow**.
+
+Once connected, the app also works in the Gemini mobile app. Type **@** in a chat and pick Web Comments to make sure Gemini uses it. Gemini asks you to confirm each write.
 
 ### Connect Gemini CLI
 
@@ -93,9 +106,9 @@ Add the server to `~/.gemini/settings.json`:
 }
 ```
 
-Run `/mcp auth web-comments` and approve the consent page. `"trust": true` skips the confirmation before each tool call. Leave it out to confirm every call. The Gemini web and mobile apps can't add custom connectors.
+Run `/mcp auth web-comments` and approve the consent page. `"trust": true` skips the confirmation before each tool call. Leave it out to confirm every call.
 
-These steps follow each provider's documentation as of December 1, 2026 and have not yet been run end to end against the hosted app. `npm run mcp:check` confirms that the hosted server and Supabase advertise what these clients need.
+These steps follow each provider's documentation as of December 2, 2026: [Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp), [ChatGPT](https://developers.openai.com/api/docs/guides/developer-mode), [Gemini](https://support.google.com/gemini/answer/17209137?co=GENIE.Platform%3DDesktop) and Gemini CLI. They have not yet been run end to end against the hosted app. `npm run mcp:check` confirms that the hosted server and Supabase advertise what these clients need.
 
 ## Build and validate
 

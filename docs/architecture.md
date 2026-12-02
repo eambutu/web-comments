@@ -13,7 +13,7 @@ flowchart LR
     Server[Express service]
     Database[Supabase Auth, Postgres and Storage]
     Source[Public article or PDF]
-    Assistants[Claude, ChatGPT, Gemini CLI]
+    Assistants[Claude, ChatGPT, Gemini]
     Library --> Layer
     InPage --> Layer
     Playground --> Layer
