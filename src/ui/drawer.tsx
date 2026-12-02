@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react';
 import { FloatingSurface, IconButton, StatusIndicator, type Status } from './components';
-import { MoreIcon } from './icons';
+import { MoreIcon, SidebarIcon } from './icons';
 
 // One document in the drawer: type icon, title, and a status that becomes ⋯ on hover.
 export function DocumentRow({title,kind,host,current=false,status,menuOpen=false,onOpen,onMenu,id,autoFocus=false}:{
@@ -26,10 +26,12 @@ export function DocumentRow({title,kind,host,current=false,status,menuOpen=false
   </div>;
 }
 
-// A small tab on the left edge that opens a floating drawer on hover or focus. It overlays
-// the page and closes when the pointer leaves, unless a menu or field inside it is open.
-export function HoverDrawer({label,children,footer,keepOpen=false,open:forced,onOpenChange}:{
-  label:string;children:ReactNode;footer?:ReactNode;keepOpen?:boolean;open?:boolean;onOpenChange?:(open:boolean)=>void;
+// A labeled button in the top left that opens a floating drawer on hover, click or focus. The
+// drawer overlays the page and closes when the pointer leaves, unless a menu or field inside it
+// is open. The button's status shows activity in documents other than the open one.
+export function HoverDrawer({label,button='Documents',status='none',children,footer,keepOpen=false,open:forced,onOpenChange}:{
+  label:string;button?:string;status?:Status;children:ReactNode;footer?:ReactNode;keepOpen?:boolean;open?:boolean;
+  onOpenChange?:(open:boolean)=>void;
 }) {
   const [shown,setShown]=useState(false);
   const open=forced ?? shown;
@@ -76,12 +78,12 @@ export function HoverDrawer({label,children,footer,keepOpen=false,open:forced,on
     };
   },[open]);
   return <>
-    {!open && <button type="button" id="wc-drawer-tab" className="wc-drawer-tab" aria-label={'Show '+label.toLowerCase()}
+    {!open && <button type="button" id="wc-drawer-tab" className="wc-drawer-tab" title={'Show '+label.toLowerCase()}
       aria-expanded="false" onPointerEnter={event=>{if (event.pointerType==='mouse') change(true);}} onFocus={event=>{
         if (returning.current) {returning.current=false;return;}
         byKeyboard.current=event.currentTarget.matches(':focus-visible');change(true);
       }} onClick={()=>change(true)}>
-      <span aria-hidden="true"/>
+      <SidebarIcon/><span className="wc-drawer-tab-label">{button}</span><StatusIndicator state={status}/>
     </button>}
     {open && <FloatingSurface as="nav" ref={nav} className="wc-drawer" aria-label={label}
       onPointerLeave={event=>{if (event.pointerType==='mouse' && !keep.current) change(false);}}

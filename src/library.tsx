@@ -254,6 +254,9 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
   const savingIds=new Set(saving.flatMap(job=>job.id ?? []));
   const newRows=saving.filter(job=>!job.id || !entries.some(entry=>entry.id===job.id));
   const current=open?.entry;
+  // The closed drawer's button points to work elsewhere: a new reply in another document, or a save in progress.
+  const drawerStatus:Status=entries.some(entry=>entry.id!==current?.id && activity.get(entry.id)?.unseenReply) ? 'reply'
+    : saving.length ? 'saving' : 'none';
   const importField=importing
     ? <InlineInput label="Link to import" type="url" placeholder="https://…" value={url} onChange={setUrl} autoFocus emphasis
       onSubmit={()=>{const link=url.trim();setUrl('');setImporting(false);void startImport(link);}}
@@ -289,7 +292,7 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
     </PillGroup>}
     {status && <p className="app-toast wc-surface" role="alert">{status}
       <IconButton label="Dismiss" variant="quiet" size="sm" onClick={()=>setStatus('')}><CloseIcon size="sm"/></IconButton></p>}
-    <HoverDrawer label="Your documents" onOpenChange={shown=>{if (shown) refreshActivity();}} keepOpen={!!menu || importing || !!renaming || !!removeTarget} footer={<>
+    <HoverDrawer label="Your documents" status={drawerStatus} onOpenChange={shown=>{if (shown) refreshActivity();}} keepOpen={!!menu || importing || !!renaming || !!removeTarget} footer={<>
       {importField}
       {importError && entries.length>0 && <p className="wc-drawer-error" role="alert">{importError}</p>}
       <button type="button" className="app-sign-out" onClick={()=>void db.auth.signOut()}>Sign out</button>

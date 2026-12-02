@@ -217,7 +217,10 @@ function Drawer() {
       {docs.map((doc,index)=><DocumentRow key={index} title={doc.name} kind={doc.kind} host={doc.host} status={doc.state}
         current={index===2} menuOpen={menu===index} onOpen={()=>{}} onMenu={()=>setMenu(menu===index?-1:index)}/>)}
     </HoverDrawer>
-    <div className="gallery-drawer-tab"><HoverDrawer label="Your documents" open={false}>{null}</HoverDrawer></div>
+    <div className="gallery-drawer-tab">
+      <div><HoverDrawer label="Your documents" open={false}>{null}</HoverDrawer></div>
+      <div><HoverDrawer label="Your documents" status="reply" open={false}>{null}</HoverDrawer></div>
+    </div>
   </div>;
 }
 

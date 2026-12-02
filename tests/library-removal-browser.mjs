@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 // by mouse, touch and keyboard.
 export async function verifySourceRemoval(page,sourceUrl) {
   const drawer=page.getByRole('navigation',{name:'Your documents'});
-  const tab=page.getByRole('button',{name:'Show your documents'});
+  const tab=page.getByRole('button',{name:'Documents'});
   const row=title=>drawer.locator('.wc-doc-row').filter({hasText:title});
   const opened=name=>page.getByRole('main',{name,exact:true});
   const menu=page.getByRole('menu');
@@ -21,9 +21,13 @@ export async function verifySourceRemoval(page,sourceUrl) {
   await opened('Field report').waitFor();
   const firstAddress=page.url();
 
-  // Idle: only the tab shows. Hover opens the drawer, leaving closes it.
+  // Idle: only the Documents button shows. Hover opens the drawer, leaving closes it.
+  // Set LIBRARY_SCREENSHOTS to a folder to save both states.
   assert.equal(await drawer.count(),0);
+  const shots=process.env.LIBRARY_SCREENSHOTS;
+  if (shots) await page.screenshot({path:shots+'/library-idle.png'});
   await showDrawer();
+  if (shots) await page.screenshot({path:shots+'/library-drawer.png'});
   assert.equal(await row('Field report').locator('[aria-current="page"]').count(),1);
   await page.mouse.move(900,500);
   await drawer.waitFor({state:'detached'});
@@ -90,7 +94,7 @@ export async function verifySourceRemoval(page,sourceUrl) {
   // Keyboard: Shift+F10 on a row opens the menu, and Enter confirms.
   await page.setViewportSize({width:1440,height:960});
   await showDrawer();
-  await row('Field report').getByRole('button',{name:'Field report'}).focus();
+  await row('Field report').getByRole('button',{name:'Field report',exact:true}).focus();
   await page.keyboard.press('Shift+F10');
   await menu.getByRole('menuitem',{name:'Remove from library'}).press('Enter');
   await confirm.click();
