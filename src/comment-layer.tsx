@@ -33,7 +33,9 @@ const layerCss=`
   .threads { position:absolute; right:20px; bottom:20px; pointer-events:auto; }
   [hidden], ::slotted([hidden]) { display:none!important; }
   iframe, ::slotted(.wc-card-surface) { position:absolute; pointer-events:auto; box-sizing:border-box; border:0; background:transparent;
-    color-scheme:light; overflow:auto; overscroll-behavior:contain; border-radius:var(--wc-radius-card); }
+    color-scheme:light; overflow:auto; overscroll-behavior:contain; border-radius:var(--wc-radius-card);
+    /* A long thread scrolls inside the card. The outline keeps its edge visible at the cut. */
+    outline:1px solid var(--wc-border); outline-offset:-1px; }
 `;
 
 type Marker = {id:string;x:number;y:number;count:number;index:number};
@@ -60,9 +62,11 @@ function Controls({read,subscribe,onMarker,onComment,onList,onUnavailable}:{
   </div>;
 }
 
-export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=false,cardWidth=348}:{
+export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=false,cardWidth=348,topInset}:{
   adapter:PageAdapter;surface:HTMLElement;post:(message:PageToCard)=>void;openPanel?:()=>void;
   alwaysShowPill?:boolean;cardWidth?:number;
+  // The bottom edge of the page's own top controls, such as the web app's Share bar.
+  topInset?:()=>number;
 }) {
   const embedded=surface instanceof HTMLIFrameElement;
   const host=document.createElement('div');
@@ -92,7 +96,7 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
   let returnFocus:Element|null=null;
   let view:View={markers:[],bar:null,threads:0,showPill:alwaysShowPill,unavailable:false,listing:false};
   // An open card keeps its offset from its passage, so it scrolls with the page instead of following.
-  let pin:{offset:number;left:number;width:number;height:number;requested:number}|null=null;
+  let pin:{offset:number;left:number;width:number;height:number;key:string}|null=null;
   const listeners=new Set<()=>void>();
   function publish(next:View) {
     if (JSON.stringify(next)===JSON.stringify(view)) return;
@@ -195,16 +199,22 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
     if (!active || surface.hidden) return;
     const anchor=active.type==='draft'?rangePlace(active.range,adapter.doc.defaultView!)
       : active.type==='thread'?targets.get(active.id)?.place() ?? null : null;
-    let bounds=cardPosition(anchor,cardHeight,cardWidth);
+    // The card stays between the top controls and the threads pill, with room to breathe.
+    const pill=shadow.querySelector('.wc-threads-pill')?.getBoundingClientRect();
+    const band={top:Math.max(8,(topInset?.() ?? 0)+12),bottom:pill?.height?pill.top-12:innerHeight-8};
+    let bounds=cardPosition(anchor,cardHeight,cardWidth,band);
     if (anchor) {
       // Placed once where it fits on screen, then fixed to the passage: scrolling away
-      // carries the card off screen with it. New content or a resize places it again.
-      if (!pin || pin.requested!==cardHeight)
-        pin={offset:bounds.top-anchor.line.top,left:bounds.left,width:bounds.width,height:bounds.height,requested:cardHeight};
+      // carries the card off screen with it. New content, a resize or moved controls place it again.
+      const key=[cardHeight,band.top,band.bottom].join();
+      if (!pin || pin.key!==key) pin={offset:bounds.top-anchor.line.top,left:bounds.left,width:bounds.width,height:bounds.height,key};
       bounds={left:pin.left,top:Math.round(anchor.line.top+pin.offset),width:pin.width,height:pin.height};
     }
     surface.style.left=bounds.left+'px';surface.style.top=bounds.top+'px';
     surface.style.width=bounds.width+'px';surface.style.height=bounds.height+'px';
+    // A pinned card scrolling out of the band is cut off at its edges instead of covering the controls.
+    const above=Math.max(0,band.top-bounds.top),below=Math.max(0,bounds.top+bounds.height-band.bottom);
+    surface.style.clipPath=above || below ? `inset(${Math.min(above,bounds.height)}px -24px ${Math.min(below,bounds.height)}px -24px)` : '';
   }
   function drawSoon() { if (!raf && !signal.aborted) raf=requestAnimationFrame(draw); }
   function index() {

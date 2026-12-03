@@ -151,7 +151,13 @@ export function DocumentPanel({store,view,pageLink}:{store:CommentStore;view:Doc
     </article>)}
   </>;
 }
+// A dollar sign before a digit is money ("$500M"), not the start of inline math, so it is
+// escaped outside code. Math such as $x^2$ or $$\sum$$ still renders.
+export function currencySafe(text:string) {
+  return text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/).map((part,index)=>
+    index%2 ? part : part.replace(/(^|[^\\$])\$(?=\d)/g,'$1\\$')).join('');
+}
 export function CommentBody({text}:{text:string}) {
   return <div className="markdown"><Markdown remarkPlugins={[remarkGfm,remarkMath]} rehypePlugins={[rehypeKatex]}
-    components={{img:({alt}) => <span>{alt}</span>,a:({href,children}) => <a href={href} target="_blank" rel="noreferrer">{children}</a>}}>{text}</Markdown></div>;
+    components={{img:({alt}) => <span>{alt}</span>,a:({href,children}) => <a href={href} target="_blank" rel="noreferrer">{children}</a>}}>{currencySafe(text)}</Markdown></div>;
 }
