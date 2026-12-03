@@ -12,9 +12,10 @@ import {
 import { RemoveSourceDialog } from './library-source';
 import type { Capture } from './model';
 import { PageComments } from './page-comments';
+import { SummaryView } from './summary-view';
 import {
   DocumentRow, ExternalIcon, HoverDrawer, InlineInput, LinkIcon, Menu, MenuDivider, MenuItem, OpenIcon, PencilIcon, PillButton,
-  PillGroup, PillLink, PlusIcon, RefreshIcon, TrashIcon, CloseIcon, IconButton, type Status,
+  PillGroup, PillLink, PlusIcon, RefreshIcon, TrashIcon, CloseIcon, IconButton, SparkleIcon, ViewTabs, type Status,
 } from './ui';
 import '@fontsource-variable/inter';
 import './ui/tokens.css';
@@ -57,9 +58,9 @@ const host=(url:string)=>{try {return new URL(url).hostname.replace(/^www\./,'')
 const savedOn=(value:string)=>new Date(value).toLocaleDateString(undefined,{month:'short',day:'numeric'});
 
 // The drawer's one indicator per document. Highest priority wins.
-// The card stays below the top controls: the Share bar and the My Pages button.
+// The card stays below the top controls: the Share bar, the Page/Summary tabs and the My Pages button.
 function topControls() {
-  return Math.max(0,...[...document.querySelectorAll('.app-actions,.wc-drawer-tab')].map(node=>node.getBoundingClientRect().bottom));
+  return Math.max(0,...[...document.querySelectorAll('.app-actions,.app-tabs,.wc-drawer-tab')].map(node=>node.getBoundingClientRect().bottom));
 }
 function statusOf(entry:Entry,activity:Activity|undefined,saving:boolean):Status {
   if (saving) return 'saving';
@@ -95,12 +96,18 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
   const [removeTarget,setRemoveTarget]=useState<Entry|null>(null);
   const [copied,setCopied]=useState(false);
   const [icons,setIcons]=useState<Map<string,string|null>>(new Map());
+  // The saved page, or the summary an assistant wrote for it.
+  const [view,setView]=useState<'page'|'summary'>(()=>new URLSearchParams(location.search).get('view')==='summary'?'summary':'page');
   const operation=useRef(0);
   const comments=useMemo(()=>savedComments(db,owner),[db,owner]);
   const shareLink=(id:string)=>origin+'/p/'+id;
 
-  function address(id?:string) {
-    history.replaceState(null,'',id?'/library?document='+encodeURIComponent(id):'/library');
+  function address(id?:string,tab=view) {
+    history.replaceState(null,'',id?'/library?document='+encodeURIComponent(id)+(tab==='summary'?'&view=summary':''):'/library');
+  }
+  function showView(tab:'page'|'summary') {
+    setView(tab);
+    if (open?.entry) address(open.entry.id,tab);
   }
   const refreshActivity=useCallback(()=>{
     void libraryActivity(db).then(setActivity).catch(()=>{});
@@ -302,7 +309,12 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
           </div>
         </section>}
     </main>
-    {store && page && current && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill topInset={topControls}/>}
+    {current && view==='summary' && <SummaryView key={current.id} db={db} owner={owner} page={current.id} title={current.title}
+      source={open!.snapshot.source} shareLink={shareLink(current.id)} comments={comments} onCopy={text=>void copy(text)} onError={setStatus} topInset={topControls}/>}
+    {current && <ViewTabs label="View" className="app-tabs" value={view} onChange={showView} options={[
+      {value:'page',label:'Page'},{value:'summary',label:'Summary',icon:<SparkleIcon size="sm"/>},
+    ]}/>}
+    {store && page && current && view==='page' && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill topInset={topControls}/>}
     {current && <PillGroup label="Page actions" className="app-actions">
       <PillLink href={current.source} icon={<ExternalIcon size="sm"/>}>Live page</PillLink>
       <PillButton variant="filled" onClick={()=>void copy(shareLink(current.id))}>{copied?'Copied':'Share'}</PillButton>

@@ -184,3 +184,13 @@
   box-shadow:var(--wc-shadow-marker); cursor:pointer; pointer-events:auto; white-space:nowrap; }
 .wc-marker:hover { background:var(--wc-hover); }
 .wc-threads-pill { box-shadow:var(--wc-shadow-control); }
+
+/* View tabs: Page and Summary */
+.wc-tab { display:inline-flex; align-items:center; gap:var(--wc-space-3); padding:7px var(--wc-space-6); border:0; border-radius:var(--wc-radius-control);
+  background:transparent; color:var(--wc-text-secondary); font:var(--wc-weight-medium) var(--wc-text-md)/var(--wc-leading-tight) var(--wc-font);
+  cursor:pointer; transition:background var(--wc-motion), color var(--wc-motion); }
+.wc-tab:hover { background:var(--wc-hover); color:var(--wc-text); }
+.wc-tab[aria-selected="true"] { background:var(--wc-current); color:var(--wc-text); }
+.wc-tab:focus-visible { outline:2px solid var(--wc-accent); outline-offset:2px; }
+.wc-tab .wc-icon { color:var(--wc-text-muted); }
+.wc-tab[aria-selected="true"] .wc-icon { color:var(--wc-accent); }

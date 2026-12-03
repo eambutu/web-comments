@@ -6,7 +6,9 @@ export type Capture = {
   note:string; anchor:Anchor|null; binaryHash?:string; pdfPath?:string; pdfBlob?:Blob;
 };
 export type Thread = {id:string; version_id:string; anchor:Anchor; resolved:boolean; created_at?:string;
-  ai_acknowledged_at?:string|null; seen_at?:string|null};
+  ai_acknowledged_at?:string|null; seen_at?:string|null;
+  // Set when the thread quotes the page summary instead of the page.
+  summary_id?:string|null};
 // For a person's message, question means "ask for an AI reply next time".
 export type Message = {id:string; thread_id:string; body:string; role:'user'|'assistant'; question:boolean; reply_to:string|null;
   created_at?:string; agent?:string|null; chat_url?:string|null};
