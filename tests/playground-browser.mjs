@@ -93,6 +93,28 @@ try {
   await thread.getByLabel('Reply',{exact:true}).press('Enter');
   await thread.getByText('Let’s compare a shaded crossing at midday.',{exact:true}).waitFor();
   await thread.getByText('AI will reply here next time').waitFor();
+
+  // The card stays with its passage: scrolling moves both by the same amount.
+  const offset=()=>page.evaluate(()=>{
+    const quote=[...CSS.highlights.get('web-comments-playground')][0].getBoundingClientRect();
+    return Math.round(document.querySelector('.wc-card-surface').getBoundingClientRect().top-quote.top);
+  });
+  const pinned=await offset();
+  await page.evaluate(()=>scrollBy(0,240));
+  await page.evaluate(()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok))));
+  assert.equal(await offset(),pinned);
+  await page.evaluate(()=>scrollTo(0,0));
+  await page.evaluate(()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok))));
+
+  // The threads pill lists every open thread. Choosing one scrolls to it and opens its card.
+  const pill=page.locator('[data-web-comments-layer] .wc-threads-pill');
+  await pill.click();
+  const list=card.getByRole('region',{name:'All comments'});
+  await list.waitFor();
+  await page.locator('[data-web-comments-layer] .wc-threads-pill[aria-expanded="true"]').waitFor();
+  assert.deepEqual(await list.locator('.wc-thread-quote').allTextContents(),[quote]);
+  await list.getByRole('button',{name:/How do trees cool the sidewalk\?/}).click();
+  await thread.getByText('Let’s compare a shaded crossing at midday.',{exact:true}).waitFor();
   if (screenshotDir) {
     await mkdir(screenshotDir,{recursive:true});
     await page.screenshot({path:join(screenshotDir,'desktop.png')});
@@ -118,7 +140,7 @@ try {
   await card.waitFor({state:'hidden'});
   assert.deepEqual(await highlighted(),[]);
   assert.equal(await page.getByRole('button',{name:/^Open comment 1,/}).count(),0);
-  console.log('Passed select, C, post, ghost row, agent reply, narrow layout, Esc and E to resolve');
+  console.log('Passed select, C, post, ghost row, agent reply, card pinned on scroll, threads list, narrow layout, Esc and E to resolve');
 
   // The gallery: every component state, compared with the saved screenshots.
   await page.reload();

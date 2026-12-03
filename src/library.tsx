@@ -57,6 +57,10 @@ const host=(url:string)=>{try {return new URL(url).hostname.replace(/^www\./,'')
 const savedOn=(value:string)=>new Date(value).toLocaleDateString(undefined,{month:'short',day:'numeric'});
 
 // The drawer's one indicator per document. Highest priority wins.
+// The card stays below the top controls: the Share bar and the My Pages button.
+function topControls() {
+  return Math.max(0,...[...document.querySelectorAll('.app-actions,.wc-drawer-tab')].map(node=>node.getBoundingClientRect().bottom));
+}
 function statusOf(entry:Entry,activity:Activity|undefined,saving:boolean):Status {
   if (saving) return 'saving';
   if (entry.complete===false) return 'incomplete';
@@ -298,7 +302,7 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
           </div>
         </section>}
     </main>
-    {store && page && current && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill/>}
+    {store && page && current && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill topInset={topControls}/>}
     {current && <PillGroup label="Page actions" className="app-actions">
       <PillLink href={current.source} icon={<ExternalIcon size="sm"/>}>Live page</PillLink>
       <PillButton variant="filled" onClick={()=>void copy(shareLink(current.id))}>{copied?'Copied':'Share'}</PillButton>

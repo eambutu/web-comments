@@ -4,9 +4,9 @@ import type { CommentStore } from './comment-store';
 import { CommentBody } from './document-panel';
 import type { CardToPage, PageToCard } from './inline-protocol';
 import { aiRequest, type Capture, type Message, type Thread } from './model';
-import { ThreadCard, type CardMessage } from './ui';
+import { ThreadCard, ThreadList, type CardMessage, type ThreadListItem } from './ui';
 
-export type CardView=Extract<PageToCard,{type:'closed'|'draft'|'thread'}>;
+export type CardView=Extract<PageToCard,{type:'closed'|'draft'|'thread'|'list'}>;
 export type SendToPage=(message:CardToPage)=>void;
 
 export function shortTime(value?:string,now=Date.now()) {
@@ -16,6 +16,23 @@ export function shortTime(value?:string,now=Date.now()) {
   if (minutes<60) return minutes+'m';
   if (minutes<60*24) return Math.floor(minutes/60)+'h';
   return new Date(value).toLocaleDateString(undefined,{month:'short',day:'numeric'});
+}
+
+// The list's rows: threads with an unread AI reply first, then the rest, each group in page order.
+export function listItems({threads,messages}:{threads:Thread[];messages:Message[]},order:string[]):ThreadListItem[] {
+  const items=order.flatMap(id=>{
+    const thread=threads.find(item=>item.id===id && !item.resolved);
+    const own=messages.filter(message=>message.thread_id===id);
+    if (!thread || !own.length) return [];
+    const seen=thread.seen_at?new Date(thread.seen_at).getTime():-Infinity;
+    const unread=own.filter(message=>message.role==='assistant' && new Date(message.created_at ?? 0).getTime()>seen).at(-1);
+    const first=own[0];
+    const item:ThreadListItem={id,quote:thread.anchor.exact.replace(/\s+/g,' ').trim(),name:'You',body:first.body.replace(/\s+/g,' ').trim(),
+      replies:own.length-1,time:shortTime(own.at(-1)!.created_at)};
+    if (unread) item.unreadAgent=unread.agent ?? null;
+    return [item];
+  });
+  return [...items.filter(item=>item.unreadAgent!==undefined),...items.filter(item=>item.unreadAgent===undefined)];
 }
 
 // The thread card bound to a comment store. The page layer decides where it sits.
@@ -76,6 +93,7 @@ export function Conversation({store,source,view,missing,send,setView,resolveRequ
   useEffect(()=>{if (resolveRequests) void resolveRef.current();},[resolveRequests]);
 
   if (view.type==='closed') return null;
+  if (view.type==='list') return <ThreadList items={listItems(records,view.order)} onOpen={id=>send({type:'open',id})}/>;
   if (view.type==='draft') return <ThreadCard mode="new" draft={draft} onDraft={setDraft} busy={busy} notice={error || undefined}
     onCancel={()=>send({type:'dismiss'})}
     onPost={()=>void act(async()=>{

@@ -55,13 +55,15 @@ export function translate(rect:DOMRect,view:Window):DOMRect|null {
 }
 
 // The thread card sits beside the reading column when there is room, otherwise above or
-// below the passage. All boxes are in top-window coordinates.
-export function cardPosition(target:{line:DOMRect;last:DOMRect;column:DOMRect}|null,height:number,preferred=348) {
-  const gap=8,viewport=document.documentElement.clientWidth,screen=window.innerHeight;
+// below the passage, and inside the band between the page's top and bottom controls.
+// All boxes are in top-window coordinates.
+export function cardPosition(target:{line:DOMRect;last:DOMRect;column:DOMRect}|null,height:number,preferred=348,
+  band:{top:number;bottom:number}={top:8,bottom:window.innerHeight-8}) {
+  const gap=8,viewport=document.documentElement.clientWidth;
   let width=Math.min(preferred,viewport-2*gap);
   const clamp=(value:number,min:number,max:number)=>Math.max(min,Math.min(value,max));
-  height=Math.min(height,Math.max(48,screen-2*gap));
-  let left=viewport-width-gap-12,top=screen-height-64;
+  height=Math.min(height,Math.max(48,band.bottom-band.top));
+  let left=viewport-width-gap-12,top=band.bottom-height;
   if (target) {
     const {line,last,column}=target;
     const rightSpace=viewport-column.right-3*gap,leftSpace=column.left-3*gap;
@@ -71,12 +73,12 @@ export function cardPosition(target:{line:DOMRect;last:DOMRect;column:DOMRect}|n
       width=Math.min(width,leftSpace);left=column.left-width-2*gap;top=line.top;
     } else {
       left=line.left;
-      const above=line.top-2*gap,below=screen-last.bottom-2*gap;
+      const above=line.top-gap-band.top,below=band.bottom-last.bottom-gap;
       const useBelow=below>=height || (above<height && below>=above);
       // Long threads scroll inside their card so the selected lines remain visible.
       height=Math.min(height,Math.max(96,useBelow?below:above));
       top=useBelow?last.bottom+gap:line.top-height-gap;
     }
   }
-  return {left:clamp(left,gap,viewport-width-gap),top:clamp(top,gap,screen-height-gap),width,height};
+  return {left:clamp(left,gap,viewport-width-gap),top:clamp(top,band.top,band.bottom-height),width,height};
 }

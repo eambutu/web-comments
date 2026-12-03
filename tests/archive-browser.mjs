@@ -306,7 +306,11 @@ async function verify() {
     const legacyThread=randomUUID();
     threads.push({id:legacyThread,version_id:version,resolved:false,anchor:{kind:'html',start:at,end:at+quote.length,exact:quote,
       prefix:legacyText.slice(Math.max(0,at-100),at),suffix:legacyText.slice(at+quote.length,at+quote.length+100)}});
-    messages.push({id:randomUUID(),thread_id:legacyThread,body:'A comment made in Reader.',role:'user',question:false});
+    const legacyComment=randomUUID();
+    messages.push({id:legacyComment,thread_id:legacyThread,body:'A comment made in Reader.',role:'user',question:false});
+    messages.push({id:randomUUID(),thread_id:legacyThread,role:'assistant',agent:'Gemini',reply_to:legacyComment,question:false,
+      created_at:new Date().toISOString(),body:Array.from({length:14},(_,index)=>'Paragraph '+(index+1)+
+        ' covers developers over $500M in revenue, with penalties up to $1M per violation.').join('\n\n')});
     const legacyFingerprint=fingerprint(legacyText,legacyMarkup,stored);
     storage.clear();
     storage.set(owner+'/archives/'+legacyFingerprint+'.json',stored);
@@ -317,6 +321,18 @@ async function verify() {
     await heading.waitFor();
     assert.equal(await text.count(),0);
     await checkHighlight(heading,quote);
+    // A long reply stays between the Share bar and the threads pill, and dollar amounts are not math.
+    await page.getByRole('button',{name:/, 2 messages$/}).click();
+    const longCard=page.locator('.wc-card-surface');
+    await longCard.getByText('Paragraph 14 covers developers over $500M in revenue',{exact:false}).waitFor({state:'attached'});
+    assert.equal(await longCard.locator('.katex').count(),0);
+    const [cardBox,shareBox,pillBox]=await Promise.all([longCard.boundingBox(),page.locator('.app-actions').boundingBox(),
+      page.locator('[data-web-comments-layer] .wc-threads-pill').boundingBox()]);
+    assert.ok(cardBox.y>=shareBox.y+shareBox.height+11,'the card starts below the Share bar');
+    assert.ok(cardBox.y+cardBox.height<=pillBox.y-11,'the card ends above the threads pill');
+    if (process.env.LIBRARY_SCREENSHOTS) await page.screenshot({path:process.env.LIBRARY_SCREENSHOTS+'/long-reply.png'});
+    await page.keyboard.press('Escape');
+    await longCard.waitFor({state:'hidden'});
     await select(framed,'Measured values');
     await post('Selected in the saved layout of a Reader save.');
     const added=threads.at(-1).anchor;
