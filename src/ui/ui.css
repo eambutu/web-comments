@@ -160,6 +160,7 @@
 .wc-type-icon { display:grid; place-items:center; flex:none; width:var(--wc-type-icon); height:var(--wc-type-icon); border-radius:var(--wc-radius-xs);
   background:var(--wc-avatar); color:var(--wc-text-subtle); font:var(--wc-weight-semibold) 10px/1 var(--wc-font); }
 .wc-type-icon-canvas { background:var(--wc-canvas-surface); color:var(--wc-canvas); }
+.wc-type-icon-text { background:var(--wc-text-doc-surface); color:var(--wc-text-doc); }
 .wc-type-icon-pdf { background:var(--wc-pdf-surface); color:var(--wc-pdf); font-size:7.5px; }
 .wc-site-icon { object-fit:contain; background:transparent; }
 .wc-doc-status { display:grid; place-items:center; flex:none; width:var(--wc-control); }
