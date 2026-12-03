@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js';
 import { AccountForm } from './account-form';
@@ -10,12 +10,13 @@ import {
   type Activity, type Entry, type Snapshot,
 } from './library-data';
 import { RemoveSourceDialog } from './library-source';
+import { createCanvas, listCanvases, markCanvasSeen, removeCanvas, renameCanvas, watchCanvases, type CanvasEntry } from './canvas-data';
 import type { Capture } from './model';
 import { PageComments } from './page-comments';
 import { SummaryView } from './summary-view';
 import {
   DocumentRow, ExternalIcon, HoverDrawer, InlineInput, LinkIcon, Menu, MenuDivider, MenuItem, OpenIcon, PencilIcon, PillButton,
-  PillGroup, PillLink, PlusIcon, RefreshIcon, TrashIcon, CloseIcon, IconButton, SparkleIcon, ViewTabs, type Status,
+  PillGroup, PillLink, PlusIcon, CanvasIcon, RefreshIcon, TrashIcon, CloseIcon, IconButton, SparkleIcon, ViewTabs, type Status,
 } from './ui';
 import '@fontsource-variable/inter';
 import './ui/tokens.css';
@@ -23,6 +24,9 @@ import './ui/ui.css';
 import './content.css';
 import './pdf-pages.css';
 import './library.css';
+
+// The tldraw editor loads only when a canvas opens.
+const CanvasView=lazy(()=>import('./canvas-view'));
 
 function LibraryApp() {
   const [config,setConfig]=useState<Config|null>(null);
@@ -47,12 +51,14 @@ function LibraryApp() {
       <AccountForm db={db}/>
     </div>
   </main>;
-  return <Workspace key={session.user.id} db={db} owner={session.user.id} origin={config.origin}/>;
+  return <Workspace key={session.user.id} db={db} owner={session.user.id} origin={config.origin} tldrawLicenseKey={config.tldrawLicenseKey}/>;
 }
 
 type OpenDocument = {key:string;snapshot:Snapshot;entry?:Entry};
 type Saving = {key:string;title:string;source:string;kind:Entry['kind'];id?:string};
-type MenuState = {entry:Entry;top:number;left:number};
+type MenuState = {entry:Entry;top:number;left:number}|{canvas:CanvasEntry;top:number;left:number};
+// One drawer row: a saved page or a canvas, newest first.
+type Row = {type:'page';entry:Entry;at:string}|{type:'canvas';canvas:CanvasEntry;at:string};
 
 const host=(url:string)=>{try {return new URL(url).hostname.replace(/^www\./,'');} catch {return url;}};
 const savedOn=(value:string)=>new Date(value).toLocaleDateString(undefined,{month:'short',day:'numeric'});
@@ -78,7 +84,7 @@ function summary(activity:Activity|undefined) {
   return parts.join(' · ');
 }
 
-function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:string}) {
+function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:string;origin:string;tldrawLicenseKey?:string}) {
   const [entries,setEntries]=useState<Entry[]>([]);
   const [activity,setActivity]=useState<Map<string,Activity>>(new Map());
   const [saving,setSaving]=useState<Saving[]>([]);
@@ -93,6 +99,11 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
   const [url,setUrl]=useState('');
   const [importError,setImportError]=useState('');
   const [removeTarget,setRemoveTarget]=useState<Entry|null>(null);
+  const [canvases,setCanvases]=useState<CanvasEntry[]>([]);
+  // The open canvas, when the main area shows one instead of a saved page.
+  const [canvasId,setCanvasId]=useState<string|null>(null);
+  const [canvasSaving,setCanvasSaving]=useState(false);
+  const [removeCanvasTarget,setRemoveCanvasTarget]=useState<CanvasEntry|null>(null);
   const [copied,setCopied]=useState(false);
   const [icons,setIcons]=useState<Map<string,string|null>>(new Map());
   // The saved page, or the summary an assistant wrote for it.
@@ -100,6 +111,7 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
   const operation=useRef(0);
   const comments=useMemo(()=>savedComments(db,owner),[db,owner]);
   const shareLink=(id:string)=>origin+'/p/'+id;
+  const canvasLink=(id:string)=>origin+'/c/'+id;
 
   function address(id?:string,tab=view) {
     history.replaceState(null,'',id?'/library?document='+encodeURIComponent(id)+(tab==='summary'?'&view=summary':''):'/library');
@@ -120,13 +132,39 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
     return ()=>{stop?.();clearTimeout(timer);};
   },[comments,refreshActivity]);
 
+  function openCanvas(id:string) {
+    operation.current++;
+    setStatus('');
+    setOpen(null);setPage(null);setCanvasId(id);
+    setCanvases(items=>items.map(item=>item.id===id?{...item,aiEdit:null}:item));
+    history.replaceState(null,'','/library?canvas='+encodeURIComponent(id));
+  }
+  async function newCanvas() {
+    try {
+      const canvas=await createCanvas(db);
+      setCanvases(items=>[canvas,...items.filter(item=>item.id!==canvas.id)]);
+      openCanvas(canvas.id);
+      setRenaming({id:canvas.id,value:canvas.title});
+    } catch (error) {
+      setStatus('Could not create a canvas. '+errorText(error));
+    }
+  }
+  useEffect(()=>watchCanvases(db,owner,row=>{
+    if ('removed' in row) {setCanvases(items=>items.filter(item=>item.id!==row.id));return;}
+    // The open canvas has no unseen edits: the person is looking at it.
+    if (row.aiEdit && row.id===canvasOpen.current) {void markCanvasSeen(db,row.id).catch(()=>{});row={...row,aiEdit:null};}
+    setCanvases(items=>[row as CanvasEntry,...items.filter(item=>item.id!==row.id)]);
+  }),[db,owner]);
+  const canvasOpen=useRef<string|null>(null);
+  canvasOpen.current=canvasId;
+
   async function openEntry(entry:Entry) {
     const current=++operation.current;
     setStatus('');
     try {
       const snapshot=await loadSnapshot(db,entry.id);
       if (current!==operation.current) return;
-      setPage(null);
+      setPage(null);setCanvasId(null);
       setOpen({key:crypto.randomUUID(),snapshot,entry});
       address(entry.id);
     } catch (error) {
@@ -135,13 +173,18 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
   }
   useEffect(()=>{
     let live=true;
-    void listLibrary(db,owner).then(items=>{
+    void Promise.all([listLibrary(db,owner),listCanvases(db,owner).catch(()=>[] as CanvasEntry[])]).then(([items,drawings])=>{
       if (!live) return;
       setEntries(items);
-      const previous=new URLSearchParams(location.search).get('document');
+      setCanvases(drawings);
+      const query=new URLSearchParams(location.search);
+      const canvas=drawings.find(item=>item.id===query.get('canvas'));
+      if (canvas) {openCanvas(canvas.id);return;}
+      const previous=query.get('document');
       const entry=items.find(item=>item.id===previous) ?? items[0];
       if (entry) void openEntry(entry);
-      else if (previous) address();
+      else if (drawings[0]) openCanvas(drawings[0].id);
+      else if (previous || query.get('canvas')) address();
     }).catch(error=>{if (live) setStatus(errorText(error));})
       .finally(()=>{if (live) setLoading(false);});
     return ()=>{live=false;operation.current++;};
@@ -156,7 +199,7 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
     try {
       const snapshot=await fetchSnapshot(db,link);
       if (current!==operation.current) throw Error('Another document was opened first. Import the link again to save it.');
-      setPage(null);
+      setPage(null);setCanvasId(null);
       setOpen({key:job.key,snapshot});
     } catch (error) {
       setSaving(items=>items.filter(item=>item.key!==job.key));
@@ -205,6 +248,18 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
     }
   }
   async function rename(id:string,value:string) {
+    const canvas=canvases.find(item=>item.id===id);
+    if (canvas) {
+      setRenaming(null);setRenamed(id);
+      if (value.trim()===canvas.title) return;
+      setCanvases(items=>items.map(item=>item.id===id?{...item,title:value.trim() || 'Untitled canvas'}:item));
+      try {await renameCanvas(db,owner,id,value);}
+      catch (error) {
+        setCanvases(items=>items.map(item=>item.id===id?{...item,title:canvas.title}:item));
+        setStatus('Could not rename this canvas. '+errorText(error));
+      }
+      return;
+    }
     const entry=entries.find(item=>item.id===id);
     setRenaming(null);setRenamed(id);
     if (!entry || value.trim()===entry.title) return;
@@ -255,11 +310,28 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
     return ()=>{document.removeEventListener('pointerdown',close,true);document.removeEventListener('keydown',close,true);};
   },[menu]);
 
+  const menuId=menu ? 'entry' in menu ? menu.entry.id : menu.canvas.id : null;
   function showMenu(entry:Entry,anchor:HTMLElement) {
-    if (menu?.entry.id===entry.id) {setMenu(null);return;}
+    if (menuId===entry.id) {setMenu(null);return;}
     refreshActivity();
     const box=anchor.getBoundingClientRect();
     setMenu({entry,left:Math.min(box.right+8,innerWidth-256),top:Math.max(8,Math.min(box.top,innerHeight-340))});
+  }
+  function showCanvasMenu(canvas:CanvasEntry,anchor:HTMLElement) {
+    if (menuId===canvas.id) {setMenu(null);return;}
+    const box=anchor.getBoundingClientRect();
+    setMenu({canvas,left:Math.min(box.right+8,innerWidth-256),top:Math.max(8,Math.min(box.top,innerHeight-260))});
+  }
+  async function deleteCanvas(canvas:CanvasEntry) {
+    await removeCanvas(db,owner,canvas.id);
+    const rest=canvases.filter(item=>item.id!==canvas.id);
+    setCanvases(rest);
+    setRemoveCanvasTarget(null);
+    if (canvasId===canvas.id) {
+      setCanvasId(null);address();
+      if (entries[0]) void openEntry(entries[0]);
+      else if (rest[0]) openCanvas(rest[0].id);
+    }
   }
 
   const sources=entries.filter(entry=>entry.kind==='html').map(entry=>entry.source).join('\n');
@@ -278,8 +350,14 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
   const newRows=saving.filter(job=>!job.id || !entries.some(entry=>entry.id===job.id));
   const current=open?.entry;
   // The closed drawer's button points to work elsewhere: a new reply in another document, or a save in progress.
-  const drawerStatus:Status=entries.some(entry=>entry.id!==current?.id && activity.get(entry.id)?.unseenReply) ? 'reply'
-    : saving.length ? 'saving' : 'none';
+  const drawerStatus:Status=entries.some(entry=>entry.id!==current?.id && activity.get(entry.id)?.unseenReply)
+    || canvases.some(canvas=>canvas.id!==canvasId && canvas.aiEdit) ? 'reply'
+    : saving.length || canvasSaving ? 'saving' : 'none';
+  const rows:Row[]=[
+    ...entries.map(entry=>({type:'page' as const,entry,at:entry.importedAt})),
+    ...canvases.map(canvas=>({type:'canvas' as const,canvas,at:canvas.createdAt})),
+  ].sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:0);
+  const openCanvasEntry=canvases.find(item=>item.id===canvasId);
   const importField=importing
     ? <InlineInput label="Link to import" type="url" placeholder="https://…" value={url} onChange={setUrl} autoFocus emphasis
       onSubmit={()=>{const link=url.trim();setUrl('');setImporting(false);void startImport(link);}}
@@ -289,21 +367,32 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
         <CloseIcon size="sm"/>
       </IconButton>
     </InlineInput>
-    : <button type="button" className="wc-drawer-import" onClick={()=>setImporting(true)}><PlusIcon/>Import a link</button>;
+    : <>
+      <button type="button" className="wc-drawer-import" onClick={()=>setImporting(true)}><PlusIcon/>Import a link</button>
+      <button type="button" className="wc-drawer-import" onClick={()=>void newCanvas()}><CanvasIcon/>New canvas</button>
+    </>;
 
   return <div className="app">
     <main className="app-page" aria-label={current?.title ?? open?.snapshot.title ?? 'Saved page'}>
-      {open
+      {canvasId
+        ? <Suspense fallback={<div className="app-canvas"><p className="app-canvas-loading" role="status">Opening canvas…</p></div>}>
+          <CanvasView key={canvasId} db={db} id={canvasId} licenseKey={tldrawLicenseKey} revision={openCanvasEntry?.revision ?? 0}
+            onError={setStatus} onSaving={setCanvasSaving}/>
+        </Suspense>
+        : open
         ? open.snapshot.kind==='html'
           ? <ArticleView key={open.key} snapshot={open.snapshot} onReady={setPage}/>
           : <PdfView key={open.key} snapshot={open.snapshot} onReady={setPage} onFailure={message=>{
             setStatus(message);setSaving(items=>items.filter(job=>job.key!==open.key));
           }}/>
-        : !loading && !entries.length && !saving.length && <section className="app-empty">
+        : !loading && !entries.length && !saving.length && !canvases.length && <section className="app-empty">
           <div className="wc-surface app-empty-card">
             <h1>Import a public article or PDF</h1>
             <p>Paste a link to save the page. Then select any passage to comment, and ask your AI assistant to reply.</p>
-            {importing ? importField : <PillButton variant="filled" icon={<PlusIcon/>} onClick={()=>setImporting(true)}>Import a link</PillButton>}
+            {importing ? importField : <div className="app-empty-actions">
+              <PillButton variant="filled" icon={<PlusIcon/>} onClick={()=>setImporting(true)}>Import a link</PillButton>
+              <PillButton icon={<CanvasIcon/>} onClick={()=>void newCanvas()}>New canvas</PillButton>
+            </div>}
             {importError && <p className="app-error" role="alert">{importError}</p>}
           </div>
         </section>}
@@ -314,31 +403,55 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
       {value:'page',label:'Page'},{value:'summary',label:'Summary',icon:<SparkleIcon size="sm"/>},
     ]}/>}
     {store && page && current && view==='page' && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill topInset={topControls}/>}
+    {openCanvasEntry && <PillGroup label="Canvas actions" className="app-canvas-actions">
+      <span className="app-canvas-title" title={openCanvasEntry.title}>{openCanvasEntry.title}</span>
+      <PillButton variant="filled" icon={<SparkleIcon size="sm"/>} onClick={()=>void copy(canvasLink(openCanvasEntry.id))}
+        title="Copy this canvas's link, then paste it to Claude, ChatGPT or Gemini and ask for changes">{copied?'Copied':'Copy link for AI'}</PillButton>
+    </PillGroup>}
     {current && <PillGroup label="Page actions" className="app-actions">
       <PillLink href={current.source} icon={<ExternalIcon size="sm"/>}>Live page</PillLink>
       <PillButton variant="filled" onClick={()=>void copy(shareLink(current.id))}>{copied?'Copied':'Share'}</PillButton>
     </PillGroup>}
     {status && <p className="app-toast wc-surface" role="alert">{status}
       <IconButton label="Dismiss" variant="quiet" size="sm" onClick={()=>setStatus('')}><CloseIcon size="sm"/></IconButton></p>}
-    <HoverDrawer label="My pages" button="My Pages" status={drawerStatus} onOpenChange={shown=>{if (shown) refreshActivity();}} keepOpen={!!menu || importing || !!renaming || !!removeTarget} footer={<>
+    <HoverDrawer label="My pages" button="My Pages" status={drawerStatus} onOpenChange={shown=>{if (shown) refreshActivity();}} keepOpen={!!menu || importing || !!renaming || !!removeTarget || !!removeCanvasTarget} footer={<>
       {importField}
       {importError && entries.length>0 && <p className="wc-drawer-error" role="alert">{importError}</p>}
       <button type="button" className="app-sign-out" onClick={()=>void db.auth.signOut()}>Sign out</button>
     </>}>
       {newRows.map(job=><DocumentRow key={job.key} title={job.title} kind={job.kind} host={host(job.source)} status="saving"
         onOpen={()=>{}} onMenu={()=>{}}/>)}
-      {entries.map(entry=>renaming?.id===entry.id
-        ? <div key={entry.id} className="app-rename"><InlineInput label="Document name" value={renaming.value} autoFocus emphasis
-          onChange={value=>setRenaming({id:entry.id,value})} onSubmit={()=>void rename(entry.id,renaming.value)}
-          onCancel={()=>{setRenaming(null);setRenamed(entry.id);}}/></div>
-        : <DocumentRow key={entry.id} id={'library-source-'+entry.id} title={entry.title} kind={entry.kind} host={host(entry.source)}
+      {rows.map(row=>{
+        const id=row.type==='page'?row.entry.id:row.canvas.id;
+        if (renaming?.id===id) return <div key={id} className="app-rename"><InlineInput label={row.type==='page'?'Document name':'Canvas name'}
+          value={renaming.value} autoFocus emphasis
+          onChange={value=>setRenaming({id,value})} onSubmit={()=>void rename(id,renaming.value)}
+          onCancel={()=>{setRenaming(null);setRenamed(id);}}/></div>;
+        if (row.type==='canvas') return <DocumentRow key={id} id={'library-canvas-'+id} title={row.canvas.title} kind="canvas"
+          current={canvasId===id} autoFocus={renamed===id} menuOpen={menuId===id}
+          status={canvasId===id && canvasSaving ? 'saving' : row.canvas.aiEdit ? 'reply' : 'none'}
+          onOpen={()=>{if (canvasId!==id) openCanvas(id);}} onMenu={anchor=>showCanvasMenu(row.canvas,anchor)}/>;
+        const entry=row.entry;
+        return <DocumentRow key={id} id={'library-source-'+id} title={entry.title} kind={entry.kind} host={host(entry.source)}
           icon={icons.get(entry.source) ?? undefined}
-          current={current?.id===entry.id} autoFocus={renamed===entry.id} menuOpen={menu?.entry.id===entry.id}
-          status={statusOf(entry,activity.get(entry.id),savingIds.has(entry.id))}
-          onOpen={()=>{if (current?.id!==entry.id) void openEntry(entry);}} onMenu={anchor=>showMenu(entry,anchor)}/>)}
-      {!entries.length && !newRows.length && !loading && <p className="wc-drawer-empty">Imported documents appear here.</p>}
+          current={current?.id===id && !canvasId} autoFocus={renamed===id} menuOpen={menuId===id}
+          status={statusOf(entry,activity.get(id),savingIds.has(id))}
+          onOpen={()=>{if (current?.id!==id || canvasId) void openEntry(entry);}} onMenu={anchor=>showMenu(entry,anchor)}/>;
+      })}
+      {!rows.length && !newRows.length && !loading && <p className="wc-drawer-empty">Imported documents and canvases appear here.</p>}
     </HoverDrawer>
-    {menu && <Menu label={'Actions for '+menu.entry.title} className="app-menu" style={{left:menu.left,top:menu.top}} header={<>
+    {menu && 'canvas' in menu && <Menu label={'Actions for '+menu.canvas.title} className="app-menu" style={{left:menu.left,top:menu.top}} header={<>
+      <p className="wc-menu-title">{menu.canvas.title}</p>
+      <p>Canvas · Created {savedOn(menu.canvas.createdAt)}</p>
+      {menu.canvas.aiEdit && <p>Edited by {menu.canvas.aiEdit.agent}</p>}
+    </>}>
+      <MenuItem icon={<LinkIcon/>} detail="Paste it to your AI assistant and ask for changes"
+        onClick={()=>{void copy(canvasLink(menu.canvas.id));setMenu(null);}}>Copy link for AI</MenuItem>
+      <MenuItem icon={<PencilIcon/>} onClick={()=>{setRenaming({id:menu.canvas.id,value:menu.canvas.title});setMenu(null);}}>Rename</MenuItem>
+      <MenuDivider/>
+      <MenuItem icon={<TrashIcon/>} danger onClick={()=>{setRemoveCanvasTarget(menu.canvas);setMenu(null);}}>Delete canvas</MenuItem>
+    </Menu>}
+    {menu && 'entry' in menu && <Menu label={'Actions for '+menu.entry.title} className="app-menu" style={{left:menu.left,top:menu.top}} header={<>
       <p className="wc-menu-title">{menu.entry.title}</p>
       <p>{host(menu.entry.source)} · Saved {savedOn(menu.entry.importedAt)}</p>
       <p>{summary(activity.get(menu.entry.id))}</p>
@@ -354,6 +467,8 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
     </Menu>}
     {removeTarget && <RemoveSourceDialog entry={removeTarget} onCancel={()=>setRemoveTarget(null)}
       onRemove={()=>removeSource(removeTarget)}/>}
+    {removeCanvasTarget && <RemoveSourceDialog entry={removeCanvasTarget} detail="The drawing is deleted for good."
+      onCancel={()=>setRemoveCanvasTarget(null)} onRemove={()=>deleteCanvas(removeCanvasTarget)}/>}
   </div>;
 }
 

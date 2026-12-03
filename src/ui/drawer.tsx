@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react';
 import { FloatingSurface, IconButton, StatusIndicator, type Status } from './components';
-import { MoreIcon, SidebarIcon } from './icons';
+import { CanvasIcon, MoreIcon, SidebarIcon } from './icons';
 
 // One document in the drawer: type icon, title, and a status that becomes ⋯ on hover.
 export function DocumentRow({title,kind,host,icon,current=false,status,menuOpen=false,onOpen,onMenu,id,autoFocus=false}:{
-  title:string;kind:'html'|'pdf';host?:string;icon?:string;current?:boolean;status:Status;menuOpen?:boolean;
+  title:string;kind:'html'|'pdf'|'canvas';host?:string;icon?:string;current?:boolean;status:Status;menuOpen?:boolean;
   onOpen:()=>void;onMenu:(anchor:HTMLElement)=>void;id?:string;autoFocus?:boolean;
 }) {
   const row=useRef<HTMLDivElement>(null);
@@ -20,7 +20,9 @@ export function DocumentRow({title,kind,host,icon,current=false,status,menuOpen=
       if (event.key==='ContextMenu' || (event.shiftKey && event.key==='F10')) {event.preventDefault();onMenu(row.current!);}
     }}>
     <button type="button" id={id} className="wc-doc-open" aria-current={current?'page':undefined} onClick={onOpen} title={title}>
-      {icon && kind!=='pdf' && !broken
+      {kind==='canvas'
+        ? <span className="wc-type-icon wc-type-icon-canvas" aria-hidden="true"><CanvasIcon size="sm"/></span>
+        : icon && kind!=='pdf' && !broken
         ? <img className="wc-type-icon wc-site-icon" src={icon} alt="" onError={()=>setBroken(true)}/>
         : <span className={'wc-type-icon'+(kind==='pdf'?' wc-type-icon-pdf':'')} aria-hidden="true">{kind==='pdf'?'PDF':initial}</span>}
       <span className="wc-doc-title">{title}</span>
