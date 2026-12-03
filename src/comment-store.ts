@@ -33,7 +33,9 @@ export function savedComments(db:SupabaseClient, account:string):CommentStore {
       const [threads,messages] = await Promise.all([
         readAll<Thread>('wc_threads',page.id),readAll<Message>('wc_messages',page.id),
       ]);
-      return {threads,messages};
+      // Threads on the page summary belong to the Summary tab (src/summary-view.tsx).
+      const shown=new Set(threads.filter(thread=>!thread.summary_id).map(thread=>thread.id));
+      return {threads:threads.filter(thread=>shown.has(thread.id)),messages:messages.filter(message=>shown.has(message.thread_id))};
     },
     save:capture => saveCapture(db,account,capture),
     async add({source,page,thread,anchor,body,id,askAi=true}) {
@@ -62,7 +64,7 @@ export function savedComments(db:SupabaseClient, account:string):CommentStore {
     },
     subscribe(refresh) {
       const channel = db.channel('web-comments-'+crypto.randomUUID());
-      for (const table of ['wc_pages','wc_threads','wc_messages']) {
+      for (const table of ['wc_pages','wc_threads','wc_messages','wc_summaries']) {
         channel.on('postgres_changes',{schema:'public',table,event:'*'},refresh);
       }
       channel.subscribe();

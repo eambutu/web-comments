@@ -150,3 +150,22 @@ export function ThreadMarker({count,label,style,onOpen}:{count:number;label:stri
     {count}
   </button>;
 }
+
+// Switches what fills the screen, such as the saved page and its summary.
+export function ViewTabs<T extends string>({label,value,options,onChange,className}:{
+  label:string;value:T;options:{value:T;label:string;icon?:ReactNode}[];onChange:(value:T)=>void;className?:string;
+}) {
+  return <div role="tablist" aria-label={label} className={cx('wc-pill-group','wc-tabs',className)}
+    onKeyDown={event=>{
+      if (event.key!=='ArrowLeft' && event.key!=='ArrowRight') return;
+      const at=options.findIndex(option=>option.value===value);
+      const next=options[(at+(event.key==='ArrowRight'?1:-1)+options.length)%options.length];
+      onChange(next.value);
+      requestAnimationFrame(()=>(event.currentTarget.querySelector('[aria-selected="true"]') as HTMLElement|null)?.focus());
+    }}>
+    {options.map(option=><button key={option.value} type="button" role="tab" className="wc-tab"
+      aria-selected={option.value===value} tabIndex={option.value===value?0:-1} onClick={()=>onChange(option.value)}>
+      {option.icon}{option.label}
+    </button>)}
+  </div>;
+}

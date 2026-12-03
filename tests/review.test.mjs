@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { createReviewServer, referenceId, resolvePage, readContent, readComments, postReply as postReplyAs, acknowledgeThreads, listPending } from '../dist/review.js';
+import { createReviewServer, referenceId, resolvePage, readContent, readComments, postReply as postReplyAs, postSummary, acknowledgeThreads, listPending } from '../dist/review.js';
 const postReply = (db,review,comment,body) => postReplyAs(db,review,comment,body,{agent:'Claude'});
 
 const owner = randomUUID();
@@ -78,6 +78,7 @@ before(async () => {
   await client.exec(await readFile(new URL('../supabase/migrations/20261128013054_remove_library_source.sql',import.meta.url),'utf8'));
   await client.exec(await readFile(new URL('../supabase/migrations/20261201060000_web_comments_ai_requests.sql',import.meta.url),'utf8'));
   await client.exec(await readFile(new URL('../supabase/migrations/20261201120000_web_comments_library_title.sql',import.meta.url),'utf8'));
+  await client.exec(await readFile(new URL('../supabase/migrations/20261203020000_web_comments_summaries.sql',import.meta.url),'utf8'));
   await client.query('insert into auth.users(id) values($1),($2)',[owner,other]);
 });
 after(async () => { await client.close(); });
@@ -452,4 +453,60 @@ test('assistants can find pages with waiting comments without a link',async () =
   assert.equal(listed.link,origin+'/p/'+page.page_id);
   assert.ok(!(await listPending(secondAccount,origin)).pages.some(item=>item.page_id===page.page_id));
   await assert.rejects(listPending(reviewClient(owner,false),origin),/OAuth session is required/);
+});
+
+test('sharing a page asks for a summary first, and comments on the summary go to the review like page comments',async () => {
+  const page = await asOwner(()=>library('https://example.com/summary','A study with three findings.'));
+  const review = await resolvePage(first,page.page_id);
+  assert.equal(review.summary.pending,true);
+  assert.equal(review.summary.current,null);
+  assert.match(review.summary.prompt,/key points, anecdotes, and proof points/);
+  assert.match(review.instructions,/post_summary before acknowledging or replying/);
+  await assert.rejects(postSummary(first,review.review_id,'Too early',{agent:'Claude'}),/complete document/);
+  await walk(cursor=>readContent(first,review.review_id,cursor));
+  await assert.rejects(postSummary(secondAccount,review.review_id,'Not yours',{agent:'Claude'}),/Review not found/);
+  const saved = await postSummary(first,review.review_id,'## Key points\n- Three findings.',{agent:'Claude',chatUrl:'https://claude.ai/chat/s'});
+  assert.equal(saved.already_saved,false);
+  const retry = await postSummary(first,review.review_id,'A second try',{agent:'Claude'});
+  assert.deepEqual([retry.summary_id,retry.already_saved],[saved.summary_id,true]);
+  const {rows:[summary]} = await db.query('select * from wc_summaries where id=$1',[saved.summary_id]);
+  assert.equal(summary.body,'## Key points\n- Three findings.');
+  assert.equal(summary.agent,'Claude');
+  assert.match(summary.prompt,/key points/);
+
+  // A saved summary is not asked for again until the person asks for a new one, with their own prompt.
+  const again = await resolvePage(first,page.page_id);
+  assert.equal(again.summary.pending,false);
+  assert.equal(again.summary.current.summary_id,saved.summary_id);
+  const {thread,id:message} = await asOwner(async ()=>{
+    await db.query('select wc_set_summary_prompt($1)',['Three bullets only.']);
+    await db.query('select wc_request_summary($1)',[page.page_id]);
+    const id = randomUUID();
+    await db.query('select wc_add_summary_comment($1,$2,$3,$4,$5)',[page.page_id,saved.summary_id,
+      JSON.stringify({kind:'html',exact:'Three findings.',prefix:'',suffix:'',start:15,end:30}),'Which three?',id]);
+    const {rows:[row]} = await db.query('select thread_id from wc_messages where id=$1',[id]);
+    const {rows:visible} = await db.query('select id from wc_summaries');
+    assert.equal(visible.length,1);
+    return {thread:row.thread_id,id};
+  });
+  const third = await resolvePage(first,page.page_id);
+  assert.equal(third.summary.pending,true);
+  assert.equal(third.summary.prompt,'Three bullets only.');
+  await walk(cursor=>readContent(first,third.review_id,cursor));
+  const discussion = await walk(cursor=>readComments(first,third.review_id,cursor));
+  const item = discussion.flatMap(chunk=>chunk.items).find(entry=>entry.type==='thread' && entry.id===thread);
+  assert.equal(item.summary_id,saved.summary_id);
+  assert.deepEqual(discussion.flatMap(chunk=>chunk.pending_comment_ids),[message]);
+  const reply = await postReply(first,third.review_id,message,'These three.');
+  assert.equal(reply.already_answered,false);
+
+  // Other accounts cannot comment on, request, or read this summary.
+  await assert.rejects(asOwner(async ()=>{ await account(other);
+    await db.query('select wc_add_summary_comment($1,$2,$3,$4,$5)',[page.page_id,saved.summary_id,
+      JSON.stringify({kind:'html',exact:'Three'}),'Hi',randomUUID()]); }),/Page not found/);
+  await assert.rejects(asOwner(async ()=>{ await account(other);await db.query('select wc_request_summary($1)',[page.page_id]); }),/Page not found/);
+  assert.equal((await asOwner(async ()=>{ await account(other);return db.query('select id from wc_summaries where page_id=$1',[page.page_id]); })).rows.length,0);
+  // An empty prompt restores the default.
+  await asOwner(()=>db.query('select wc_set_summary_prompt($1)',['']));
+  assert.match((await resolvePage(first,page.page_id)).summary.prompt,/key points/);
 });

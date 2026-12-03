@@ -58,7 +58,8 @@ This mode works on selectable text in the top-level webpage. Use the Chrome side
 
 1. Comment as usual. Each comment waits for an AI reply unless you skipped it.
 2. In Claude, ChatGPT or Gemini with Web Comments connected, paste the page's share link, or just ask it to reply to your Web Comments. Without a link, the assistant lists the pages with waiting comments.
-3. The assistant reads the saved page and its threads, marks the threads it is answering (the drawer shows a yellow spinner), and posts its replies together. Each reply shows the assistant's name.
+3. The assistant reads the saved page and, the first time, writes a summary of it. The summary appears in the **Summary** tab at the top of the page, where you can select text and comment on it like on the page. **Ask for a new summary** asks for another next time. The prompt it follows (key points, anecdotes and proof points, plus background only if needed) is folded away under **Edit summary prompt** and applies to all your pages.
+4. The assistant then reads the threads, marks the threads it is answering (the drawer shows a yellow spinner), and posts its replies together. Each reply shows the assistant's name.
 
 The server lets any app that registers with the Supabase OAuth server connect, after you approve it on a consent page that names the app. The [setup guide](docs/setup.md#connect-ai-assistants) covers the server side.
 
@@ -68,7 +69,7 @@ The server lets any app that registers with the Supabase OAuth server connect, a
 2. Enter `https://web-comments-rysl.onrender.com/mcp` and keep the default, which registers automatically.
 3. Sign in to Web Comments on the consent page and click **Allow**.
 
-Free plans allow one custom connector. On Team and Enterprise, an Owner adds it. To stop Claude asking before each write, open the connector's tools and set **acknowledge_threads** and **post_replies** to **Always allow**.
+Free plans allow one custom connector. On Team and Enterprise, an Owner adds it. To stop Claude asking before each write, open the connector's tools and set **post_summary**, **acknowledge_threads** and **post_replies** to **Always allow**.
 
 ### Connect ChatGPT
 
