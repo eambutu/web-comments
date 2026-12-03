@@ -3,8 +3,9 @@ import { errorText } from './client';
 import type { Entry } from './library-data';
 import { PillButton } from './ui';
 
-export function RemoveSourceDialog({entry,onCancel,onRemove}:{
-  entry:Entry;onCancel:()=>void;onRemove:()=>Promise<void>;
+// Confirms removing a saved page, or a canvas when given its own detail text.
+export function RemoveSourceDialog({entry,detail='Your comments will be available if you import this URL again.',onCancel,onRemove}:{
+  entry:Pick<Entry,'title'> & {source?:string};detail?:string;onCancel:()=>void;onRemove:()=>Promise<void>;
 }) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [pending,setPending]=useState(false);
@@ -20,7 +21,7 @@ export function RemoveSourceDialog({entry,onCancel,onRemove}:{
     setError('');
     try { await onRemove(); }
     catch (error) {
-      setError('Could not remove this source. '+errorText(error));
+      setError('Could not remove it. '+errorText(error));
       setPending(false);
     }
   }
@@ -28,8 +29,8 @@ export function RemoveSourceDialog({entry,onCancel,onRemove}:{
     aria-describedby="remove-source-url remove-source-detail"
     onCancel={event=>{event.preventDefault();if (!pending) onCancel();}}>
     <h2 id="remove-source-title">Remove “{entry.title}” from your library?</h2>
-    <p id="remove-source-url">{entry.source}</p>
-    <p id="remove-source-detail">Your comments will be available if you import this URL again.</p>
+    {entry.source && <p id="remove-source-url">{entry.source}</p>}
+    <p id="remove-source-detail">{detail}</p>
     {error && <p className="app-error" role="alert">{error}</p>}
     <div className="app-dialog-actions">
       <PillButton autoFocus disabled={pending} onClick={onCancel}>Cancel</PillButton>

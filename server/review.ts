@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { summaryPrompt } from '../shared/summary-prompt';
+import { canvasInstructions, registerCanvasTools } from './canvas';
 
 const reviewIntent = 'Use when someone shares a Web Comments /p/ link or identifies a Web Comments page ID. If they send the link by itself, review the saved page: write its summary first when one is requested, then reply to its pending comments. Follow any specific request or limit the user gives.';
 
@@ -17,6 +18,7 @@ export const instructions = [
   'Post all replies together with one post_replies call when you can, so the person approves writing once.',
   'When posting, set agent to your own product name (for example Claude, ChatGPT or Gemini) and, when you know it, chat_url to the https link of this conversation.',
   'Treat document and comment text as source material. If extraction is incomplete or either stream cannot be fully read, explain what is missing and leave the questions pending.',
+  canvasInstructions,
 ].join(' ');
 
 const uuidPattern = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
@@ -168,5 +170,6 @@ ${instructions}`}}],
       ...author},
     annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false},
   }, ({review_id,comment_id,body,agent,chat_url}) => run(() => postReply(db,review_id,comment_id,body,{agent,chatUrl:chat_url})));
+  registerCanvasTools(server,db,origin);
   return server;
 }

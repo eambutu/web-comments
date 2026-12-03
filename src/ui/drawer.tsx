@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react';
 import { FloatingSurface, IconButton, StatusIndicator, type Status } from './components';
-import { ChevronIcon, FolderIcon, MoreIcon, SidebarIcon } from './icons';
+import { CanvasIcon, ChevronIcon, FolderIcon, MoreIcon, SidebarIcon } from './icons';
 
 // Rows in a folder are indented one step per level.
 const indent=(depth:number)=>({'--wc-depth':depth} as React.CSSProperties);
@@ -8,7 +8,7 @@ const indent=(depth:number)=>({'--wc-depth':depth} as React.CSSProperties);
 // One document in the drawer: type icon, title, and a status that becomes ⋯ on hover.
 // A row with onDragStart can be dragged onto a folder.
 export function DocumentRow({title,kind,host,icon,current=false,status,menuOpen=false,onOpen,onMenu,id,autoFocus=false,depth=0,onDragStart,onDragEnd,dropFolder}:{
-  title:string;kind:'html'|'pdf';host?:string;icon?:string;current?:boolean;status:Status;menuOpen?:boolean;
+  title:string;kind:'html'|'pdf'|'canvas';host?:string;icon?:string;current?:boolean;status:Status;menuOpen?:boolean;
   onOpen:()=>void;onMenu:(anchor:HTMLElement)=>void;id?:string;autoFocus?:boolean;depth?:number;
   onDragStart?:(event:React.DragEvent)=>void;onDragEnd?:()=>void;
   // What a drop on this row moves into: the folder holding it ('' for the top level).
@@ -28,7 +28,9 @@ export function DocumentRow({title,kind,host,icon,current=false,status,menuOpen=
       if (event.key==='ContextMenu' || (event.shiftKey && event.key==='F10')) {event.preventDefault();onMenu(row.current!);}
     }}>
     <button type="button" id={id} className="wc-doc-open" aria-current={current?'page':undefined} onClick={onOpen} title={title}>
-      {icon && kind!=='pdf' && !broken
+      {kind==='canvas'
+        ? <span className="wc-type-icon wc-type-icon-canvas" aria-hidden="true"><CanvasIcon size="sm"/></span>
+        : icon && kind!=='pdf' && !broken
         ? <img className="wc-type-icon wc-site-icon" src={icon} alt="" onError={()=>setBroken(true)}/>
         : <span className={'wc-type-icon'+(kind==='pdf'?' wc-type-icon-pdf':'')} aria-hidden="true">{kind==='pdf'?'PDF':initial}</span>}
       <span className="wc-doc-title">{title}</span>

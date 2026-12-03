@@ -63,6 +63,12 @@ This mode works on selectable text in the top-level webpage. Use the Chrome side
 3. The assistant reads the saved page and, the first time, writes a summary of it. The summary appears in the **Summary** tab at the top of the page, where you can select text and comment on it like on the page. **Ask for a new summary** asks for another next time. The prompt it follows (key points, anecdotes and proof points, plus background only if needed) is folded away under **Edit summary prompt** and applies to all your pages.
 4. The assistant then reads the threads, marks the threads it is answering (the drawer shows a yellow spinner), and posts its replies together. Each reply shows the assistant's name.
 
+### Draw on a canvas with your assistant
+
+Canvases are drawings that sit in **My Pages** next to your saved pages. Click **New canvas** in the drawer, draw with the tldraw tools at the bottom, and it saves as you go. To have an assistant draw, click **Copy link for AI** at the top, paste the link to Claude, ChatGPT or Gemini, and ask for what you want, such as "turn these notes into a flowchart". The assistant reads the shapes and a picture of the canvas, then adds, moves, restyles or removes shapes. Its changes appear on your open canvas within a few seconds, and the drawer shows a green dot on a canvas an assistant changed since you last opened it. An assistant can also start a new canvas when you ask for a diagram without a link.
+
+To let Claude draw without asking each time, set **edit_canvas** and **create_canvas** to **Always allow** too.
+
 The server lets any app that registers with the Supabase OAuth server connect, after you approve it on a consent page that names the app. The [setup guide](docs/setup.md#connect-ai-assistants) covers the server side.
 
 ### Connect Claude

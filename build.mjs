@@ -21,7 +21,7 @@ await Promise.all([
   bundle(['src/panel.tsx','src/inline.tsx','src/viewer.ts'],'dist/extension',{format:'esm',define}),
   bundle(['src/web.ts','src/playground.tsx','src/library.tsx'],'dist/web/assets',{format:'esm',define,splitting:true}),
   bundle(['server/index.ts'],'dist',{target:'node22',platform:'node',format:'esm',packages:'external',entryNames:'server'}),
-  bundle(['server/review.ts','server/import-document.ts','server/mcp-auth.ts'],'dist',{target:'node22',platform:'node',format:'esm',packages:'external'}),
+  bundle(['server/review.ts','server/canvas.ts','server/import-document.ts','server/mcp-auth.ts'],'dist',{target:'node22',platform:'node',format:'esm',packages:'external'}),
   cp('node_modules/pdfjs-dist/build/pdf.worker.mjs','dist/extension/pdf.worker.mjs'),
   cp('node_modules/pdfjs-dist/cmaps','dist/extension/cmaps',{recursive:true}),
   cp('node_modules/pdfjs-dist/standard_fonts','dist/extension/standard_fonts',{recursive:true}),
@@ -40,6 +40,9 @@ await Promise.all([
   cp('node_modules/pdfjs-dist/cmaps','dist/web/assets/cmaps',{recursive:true}),
   cp('node_modules/pdfjs-dist/standard_fonts','dist/web/assets/standard_fonts',{recursive:true}),
   cp('node_modules/pdfjs-dist/LICENSE','dist/web/assets/PDFJS-LICENSE'),
+  // The canvas editor's fonts, icons and translations, served from this origin for the page's CSP.
+  ...['fonts','icons','translations','embed-icons'].map(dir=>cp('node_modules/@tldraw/assets/'+dir,'dist/web/assets/tldraw/'+dir,{recursive:true})),
+  cp('node_modules/tldraw/LICENSE.md','dist/web/assets/tldraw/LICENSE.md'),
 ]);
 
 const extensionFiles = await readdir('dist/extension',{recursive:true,withFileTypes:true});

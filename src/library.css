@@ -130,3 +130,17 @@ html, body { margin:0; height:100%; background:var(--wc-surface); color:var(--wc
   .app-summary-column { padding-top:120px; }
 }
 .app-move-menu { overflow:auto; }
+
+/* Canvas file type: the tldraw editor fills the page, with its own toolbar at the bottom and
+   style panel at the top right. The canvas's title and AI link sit at the top center. */
+.app-canvas { position:absolute; inset:0; background:var(--wc-surface); }
+.app-canvas-loading { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); margin:0; color:var(--wc-text-secondary); }
+.app-canvas-actions { position:fixed; top:var(--wc-space-6); left:50%; transform:translateX(-50%); z-index:var(--wc-z-controls);
+  display:flex; align-items:center; gap:var(--wc-space-3); max-width:calc(100vw - 2 * var(--wc-space-6)); }
+.app-canvas-title { min-width:0; max-width:280px; padding-left:var(--wc-space-3); overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+  font-weight:var(--wc-weight-medium); color:var(--wc-text); }
+.app-empty-actions { display:flex; flex-wrap:wrap; gap:var(--wc-space-3); }
+@media (max-width:640px) {
+  .app-canvas-actions { top:calc(var(--wc-space-6) + var(--wc-drawer-tab-height) + var(--wc-float-gap)); }
+  .app-canvas-title { display:none; }
+}
