@@ -51,10 +51,8 @@
   /* Status colors are only for status. */
   --wc-status-incomplete: #d92d20;
   --wc-status-saving: #9a9aa2;
-  /* One light blue for AI activity: a dot for a new reply, a spinner while it responds. */
+  /* Light blue marks a new AI reply. One gray spinner covers saving and AI responding. */
   --wc-status-reply: #339cff;
-  --wc-status-responding: #339cff;
-  --wc-status-responding-track: #d6ebff;
   --wc-warning: #b07a00;
   --wc-danger: #b42318;
   --wc-danger-surface: #fdeceb;

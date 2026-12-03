@@ -40,9 +40,7 @@
 .wc-status-incomplete .wc-dot { background:var(--wc-status-incomplete); }
 .wc-status-reply .wc-dot { background:var(--wc-status-reply); }
 .wc-spinner { width:var(--wc-spinner); height:var(--wc-spinner); animation:wc-spin .9s linear infinite; }
-.wc-status-saving .wc-spinner-head { stroke:var(--wc-status-saving); }
-.wc-status-responding .wc-spinner-head { stroke:var(--wc-status-responding); }
-.wc-spinner-track { stroke:var(--wc-status-responding-track); }
+.wc-spinner-head { stroke:var(--wc-status-saving); }
 @keyframes wc-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion:reduce) { .wc-spinner { animation-duration:2.4s; } }
 

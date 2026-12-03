@@ -128,7 +128,7 @@ const swatchGroups:[string,string[]][]=[
   ['Text',['--wc-text','--wc-text-body','--wc-text-secondary','--wc-text-muted']],
   ['Surfaces',['--wc-surface','--wc-hover','--wc-current','--wc-border']],
   ['Accent and ink',['--wc-accent','--wc-ink']],
-  ['Status',['--wc-status-incomplete','--wc-status-saving','--wc-status-reply','--wc-status-responding']],
+  ['Status',['--wc-status-incomplete','--wc-status-saving','--wc-status-reply']],
   ['Agents',['--wc-agent-claude','--wc-agent-chatgpt','--wc-agent-gemini']],
   ['Highlights',['--wc-highlight','--wc-highlight-line','--wc-highlight-draft']],
 ];
