@@ -41,7 +41,7 @@ export async function verifySourceRemoval(page,sourceUrl) {
   await row('Notebook').getByRole('button',{name:'More actions for Notebook'}).click();
   await menu.getByText('publication.example · Saved',{exact:false}).waitFor();
   assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),
-    ['Open live page','Copy share link','Rename','Save a fresh copyRe-captures the page and keeps your threads','Remove from library']);
+    ['Open live page','Copy share link','Rename','Move to…','Save a fresh copyRe-captures the page and keeps your threads','Remove from library']);
   await page.keyboard.press('Escape');
   await menu.waitFor({state:'detached'});
   await row('Notebook').click({button:'right'});

@@ -24,3 +24,8 @@ export const SidebarIcon=(props:IconProps)=><Svg {...props}><rect x="3.5" y="5" 
 export const CanvasIcon=(props:IconProps)=><Svg {...props}><rect x="3.5" y="3.5" width="8" height="8" rx="1.5"/><circle cx="16.5" cy="16.5" r="4"/><path d="M14 6.5c2-2 4.5-1.5 5.5.5M5 19c2-3 4-3 6-1"/></Svg>;
 export const PlusIcon=(props:IconProps)=><Svg {...props}><path d="M12 5v14M5 12h14"/></Svg>;
 export const MoreIcon=(props:IconProps)=><Svg {...props} fill><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></Svg>;
+export const FolderIcon=(props:IconProps)=><Svg {...props}><path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2 2.2h7.2a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></Svg>;
+export const FolderPlusIcon=(props:IconProps)=><Svg {...props}><path d="M20.5 12V9.7a2 2 0 0 0-2-2h-7.2l-2-2.2H5.5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2H12"/><path d="M18 15v6M15 18h6"/></Svg>;
+export const MoveIcon=(props:IconProps)=><Svg {...props}><path d="M20.5 11V9.7a2 2 0 0 0-2-2h-7.2l-2-2.2H5.5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2H11"/><path d="M14.5 17.5h6.5M18 14.5l3 3-3 3"/></Svg>;
+export const ChevronIcon=(props:IconProps)=><Svg {...props}><path d="M9.5 6.5 15 12l-5.5 5.5"/></Svg>;
+export const CheckIcon=(props:IconProps)=><Svg {...props}><path d="M5 12.5l4.5 4.5L19 7.5"/></Svg>;

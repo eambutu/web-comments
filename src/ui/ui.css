@@ -168,6 +168,25 @@
 .wc-doc-row:hover .wc-doc-more, .wc-doc-row:focus-within .wc-doc-more, .wc-doc-row[data-menu-open] .wc-doc-more { display:grid; }
 .wc-doc-row:hover .wc-doc-status, .wc-doc-row:focus-within .wc-doc-status, .wc-doc-row[data-menu-open] .wc-doc-status { display:none; }
 .wc-doc-row[data-menu-open] .wc-doc-more { background:var(--wc-pressed); }
+.wc-doc-row .wc-doc-open { padding-left:calc(var(--wc-space-5) + var(--wc-depth, 0) * var(--wc-tree-indent)); }
+.wc-folder-chevron { display:grid; place-items:center; flex:none; width:var(--wc-chevron); margin-right:calc(var(--wc-space-2) - var(--wc-space-5));
+  color:var(--wc-text-subtle); transition:transform var(--wc-motion); }
+.wc-folder-chevron[data-open] { transform:rotate(90deg); }
+.wc-folder-icon { background:transparent; color:var(--wc-text-secondary); }
+.wc-doc-row[data-drop], .wc-doc-row[data-drop]:hover { background:var(--wc-accent-ring); box-shadow:inset 0 0 0 1px var(--wc-accent); }
+.wc-tree { display:grid; grid-template-columns:minmax(0,1fr); align-content:start; gap:var(--wc-space-1); min-height:100%; border-radius:var(--wc-radius-row); }
+.wc-tree[data-drop] { box-shadow:inset 0 0 0 1px var(--wc-accent); }
+.wc-tree-empty { margin:0; padding:var(--wc-space-3) 0 var(--wc-space-3) calc(var(--wc-space-5) + var(--wc-depth, 0) * var(--wc-tree-indent));
+  color:var(--wc-text-subtle); font-size:var(--wc-text-sm); }
+.wc-tree-input { padding-left:calc(var(--wc-depth, 0) * var(--wc-tree-indent)); }
+.wc-drawer-actions { display:flex; gap:var(--wc-space-3); }
+.wc-drawer-actions .wc-drawer-import { flex:1; }
+.wc-drawer-actions .wc-drawer-folder { flex:none; aspect-ratio:1; padding:0; }
+.wc-menu-item:disabled { cursor:default; opacity:.55; }
+.wc-menu-item:disabled:has(.wc-menu-check) { opacity:1; color:var(--wc-text-secondary); }
+.wc-menu-folder { padding-left:calc(var(--wc-space-4) + var(--wc-depth, 0) * var(--wc-tree-indent)); }
+.wc-menu-item .wc-menu-check { margin-left:auto; color:var(--wc-accent); }
+.wc-menu-item:has(.wc-menu-check) .wc-menu-item-text { flex:1; display:flex; align-items:center; }
 /* Touch screens have no hover: ⋯ stays visible beside the status, and rows are finger-sized. */
 @media (hover:none) {
   .wc-drawer { --wc-row:var(--wc-touch-target); }

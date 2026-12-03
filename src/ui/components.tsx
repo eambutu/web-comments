@@ -112,7 +112,7 @@ export function InlineInput({label,value,onChange,onSubmit,onCancel,placeholder,
 
 export function Menu({label,header,children,className,style}:{label:string;header?:ReactNode;children:ReactNode;className?:string;style?:React.CSSProperties}) {
   const menu=useRef<HTMLDivElement>(null);
-  useEffect(()=>{menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({preventScroll:true});},[]);
+  useEffect(()=>{menu.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus({preventScroll:true});},[]);
   function keys(event:React.KeyboardEvent) {
     const items=[...menu.current!.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')];
     const at=items.indexOf(document.activeElement as HTMLElement);
@@ -127,9 +127,9 @@ export function Menu({label,header,children,className,style}:{label:string;heade
     {children}
   </FloatingSurface>;
 }
-export function MenuItem({icon,children,detail,danger=false,...rest}:{icon?:ReactNode;detail?:string;danger?:boolean}
+export function MenuItem({icon,children,detail,danger=false,className,...rest}:{icon?:ReactNode;detail?:string;danger?:boolean}
   & React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return <button type="button" role="menuitem" className={cx('wc-menu-item',danger && 'wc-menu-item-danger',detail && 'wc-menu-item-two')} {...rest}>
+  return <button type="button" role="menuitem" className={cx('wc-menu-item',danger && 'wc-menu-item-danger',detail && 'wc-menu-item-two',className)} {...rest}>
     {icon}<span className="wc-menu-item-text">{children}{detail && <small>{detail}</small>}</span>
   </button>;
 }

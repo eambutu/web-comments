@@ -154,6 +154,7 @@ html, body { margin:0; height:100%; background:var(--wc-surface); color:var(--wc
   .app-page-note, .app-page .archive-status { left:var(--wc-space-8); right:var(--wc-space-8); transform:none; text-align:center;
     bottom:calc(var(--wc-space-9) + var(--wc-touch-target)); }
 }
+.app-move-menu { overflow:auto; }
 
 /* Canvas file type: the tldraw editor fills the page, with its own toolbar at the bottom and
    style panel at the top right. The canvas's title and AI link sit at the top center. */

@@ -100,6 +100,9 @@
   --wc-name-row: 28px;
   --wc-row: 36px;
   --wc-type-icon: 20px;
+  /* One folder level in the drawer: the chevron plus its gap, so a child's icon sits under its folder's icon. */
+  --wc-tree-indent: 18px;
+  --wc-chevron: 14px;
   --wc-dot: 7px;
   --wc-spinner: 12px;
   --wc-drawer-width: 284px;

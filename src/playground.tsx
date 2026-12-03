@@ -5,7 +5,7 @@ import { htmlDocument } from './html-document';
 import { PageComments } from './page-comments';
 import { sampleComments } from './sample-comments';
 import {
-  Avatar, CheckCircleIcon, DocumentRow, ExternalIcon, GhostReply, HoverDrawer, IconButton, InlineInput, LinkIcon, Menu, MenuDivider,
+  Avatar, CheckCircleIcon, DocumentRow, FolderPlusIcon, FolderRow, MoveIcon, ExternalIcon, GhostReply, HoverDrawer, IconButton, InlineInput, LinkIcon, Menu, MenuDivider,
   MenuItem, MoreIcon, OpenIcon, PencilIcon, PillButton, PillGroup, PillLink, PlusIcon, RefreshIcon, SelectionBar, StatusIndicator,
   SparkleIcon, ThreadCard, ThreadList, ThreadMarker, TrashIcon, CloseIcon, ArrowUpIcon, BubbleIcon, type CardMessage, type Status,
 } from './ui';
@@ -160,6 +160,18 @@ function StatusRows() {
     <div className="gallery-doc"><DocumentRow title="Menu open" kind="html" host="example.org" status="none" menuOpen onOpen={()=>{}} onMenu={()=>{}}/></div>
     <span/><code>menu open</code>
   </div>
+  <div className="gallery-status-row">
+    <div className="gallery-doc"><FolderRow name="Reading list" open onToggle={()=>{}} onMenu={()=>{}}/></div>
+    <span/><code>folder open</code>
+  </div>
+  <div className="gallery-status-row">
+    <div className="gallery-doc"><FolderRow name="Papers" open={false} status="reply" onToggle={()=>{}} onMenu={()=>{}}/></div>
+    <span/><code>folder closed, reply inside</code>
+  </div>
+  <div className="gallery-status-row">
+    <div className="gallery-doc"><FolderRow name="Drop here" open={false} dropTarget onToggle={()=>{}} onMenu={()=>{}}/></div>
+    <span/><code>folder drop target</code>
+  </div>
   </div>;
 }
 
@@ -186,6 +198,7 @@ function DocumentMenu() {
     <MenuItem icon={<OpenIcon/>}>Open live page</MenuItem>
     <MenuItem icon={<LinkIcon/>}>Copy share link</MenuItem>
     <MenuItem icon={<PencilIcon/>}>Rename</MenuItem>
+    <MenuItem icon={<MoveIcon/>}>Move to…</MenuItem>
     <MenuItem icon={<RefreshIcon/>} detail="Re-captures the page and keeps your threads">Save a fresh copy</MenuItem>
     <MenuDivider/>
     <MenuItem icon={<TrashIcon/>} danger>Remove from library</MenuItem>
@@ -217,11 +230,22 @@ function Cards() {
 
 function Drawer() {
   const [menu,setMenu]=useState(-1);
+  const [open,setOpen]=useState(new Set(['trees']));
+  const toggle=(id:string)=>setOpen(known=>{const next=new Set(known);if (!next.delete(id)) next.add(id);return next;});
   const docs=useMemo(()=>statuses.slice(0,5).map(([state,name,kind,host],index)=>({state,name:index===4?'Notes on street trees':name,kind,host})),[]);
   return <div className="gallery-drawer-frame">
-    <HoverDrawer label="My pages" open keepOpen footer={<button type="button" className="wc-drawer-import"><PlusIcon/>Import a link</button>}>
-      {docs.map((doc,index)=><DocumentRow key={index} title={doc.name} kind={doc.kind} host={doc.host} status={doc.state}
-        current={index===2} menuOpen={menu===index} onOpen={()=>{}} onMenu={()=>setMenu(menu===index?-1:index)}/>)}
+    <HoverDrawer label="My pages" open keepOpen footer={<div className="wc-drawer-actions">
+      <button type="button" className="wc-drawer-import"><PlusIcon/>Import a link</button>
+      <button type="button" className="wc-drawer-import wc-drawer-folder" aria-label="New folder"><FolderPlusIcon/></button>
+    </div>}>
+      <FolderRow name="Reinforcement learning" open={open.has('rl')} status="incomplete" onToggle={()=>toggle('rl')} onMenu={()=>{}}/>
+      {open.has('rl') && <DocumentRow title={docs[0].name} kind={docs[0].kind} host={docs[0].host} status={docs[0].state} depth={1}
+        onOpen={()=>{}} onMenu={()=>{}}/>}
+      <FolderRow name="Street trees" open={open.has('trees')} status="reply" onToggle={()=>toggle('trees')} onMenu={()=>{}}/>
+      {open.has('trees') && docs.slice(2,5).map((doc,index)=><DocumentRow key={index} title={doc.name} kind={doc.kind} host={doc.host}
+        status={doc.state} depth={1} current={index===0} menuOpen={menu===index} onOpen={()=>{}} onMenu={()=>setMenu(menu===index?-1:index)}/>)}
+      <DocumentRow title={docs[1].name} kind={docs[1].kind} host={docs[1].host} status={docs[1].state} onOpen={()=>{}} onMenu={()=>{}}/>
+      <DocumentRow title="Attention Is All You Need" kind="pdf" host="arxiv.org" status="none" onOpen={()=>{}} onMenu={()=>{}}/>
     </HoverDrawer>
     <div className="gallery-drawer-tab">
       <div><HoverDrawer label="My pages" open={false}>{null}</HoverDrawer></div>

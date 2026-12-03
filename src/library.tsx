@@ -6,8 +6,9 @@ import { ArticleView, PdfView, type ReadyPage } from './article-view';
 import { errorText, loadConfig, saveCapture, type Config } from './client';
 import { savedComments } from './comment-store';
 import {
-  cachedIcons, fetchIcons, fetchSnapshot, libraryActivity, listLibrary, loadSnapshot, removeLibraryEntry, renameLibraryEntry, saveLibrarySnapshot,
-  type Activity, type Entry, type Snapshot,
+  cachedIcons, createFolder, fetchIcons, fetchSnapshot, libraryActivity, listFolders, listLibrary, loadSnapshot, moveLibraryEntry, removeFolder,
+  removeLibraryEntry, renameLibraryEntry, saveLibrarySnapshot, updateFolder,
+  type Activity, type Entry, type Folder, type Snapshot,
 } from './library-data';
 import { RemoveSourceDialog } from './library-source';
 import { createCanvas, listCanvases, markCanvasSeen, removeCanvas, renameCanvas, watchCanvases, type CanvasEntry } from './canvas-data';
@@ -15,8 +16,8 @@ import type { Capture } from './model';
 import { PageComments } from './page-comments';
 import { SummaryView } from './summary-view';
 import {
-  DocumentRow, ExternalIcon, HoverDrawer, InlineInput, LinkIcon, Menu, MenuDivider, MenuItem, OpenIcon, PencilIcon, PillButton,
-  PillGroup, PillLink, PlusIcon, CanvasIcon, RefreshIcon, TrashIcon, CloseIcon, IconButton, MoreIcon, SparkleIcon, ViewTabs, type Status,
+  CanvasIcon, CheckIcon, DocumentRow, ExternalIcon, FolderIcon, FolderPlusIcon, FolderRow, HoverDrawer, MoveIcon, InlineInput, LinkIcon, Menu, MenuDivider, MenuItem, OpenIcon, PencilIcon, PillButton,
+  PillGroup, PillLink, PlusIcon, RefreshIcon, TrashIcon, CloseIcon, IconButton, MoreIcon, SparkleIcon, ViewTabs, type Status,
 } from './ui';
 import '@fontsource-variable/inter';
 import './ui/tokens.css';
@@ -56,9 +57,21 @@ function LibraryApp() {
 
 type OpenDocument = {key:string;snapshot:Snapshot;entry?:Entry};
 type Saving = {key:string;title:string;source:string;kind:Entry['kind'];id?:string};
-type MenuState = {entry:Entry;top:number;left:number}|{canvas:CanvasEntry;top:number;left:number};
-// One drawer row: a saved page or a canvas, newest first.
-type Row = {type:'page';entry:Entry;at:string}|{type:'canvas';canvas:CanvasEntry;at:string};
+// The ⋯ menu of a document or a folder. move shows the list of places to move it to.
+type MenuState = {top:number;left:number;move?:boolean} & ({entry:Entry;folder?:undefined;canvas?:undefined}
+  |{folder:Folder;entry?:undefined;canvas?:undefined}|{canvas:CanvasEntry;entry?:undefined;folder?:undefined});
+// Something dragged, or moved from its menu.
+type Movable = {type:'page'|'folder';id:string};
+// A new folder's name field, at the top of its parent. move files that item into it once made.
+type Creating = {parent:string|null;value:string;move?:Movable;busy?:boolean};
+
+const indent=(depth:number)=>({'--wc-depth':depth} as React.CSSProperties);
+// A closed folder shows the most urgent status inside it, in statusOf's order.
+const urgency:Status[]=['none','responding','reply','incomplete','saving'];
+const openFoldersKey='wc-open-folders';
+function storedOpenFolders() {
+  try {return new Set<string>(JSON.parse(localStorage.getItem(openFoldersKey) ?? '[]'));} catch {return new Set<string>();}
+}
 
 const host=(url:string)=>{try {return new URL(url).hostname.replace(/^www\./,'');} catch {return url;}};
 const savedOn=(value:string)=>new Date(value).toLocaleDateString(undefined,{month:'short',day:'numeric'});
@@ -129,6 +142,14 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   const [drawerOpen,setDrawerOpen]=useState(false);
   const phone=usePhone();
   const [icons,setIcons]=useState<Map<string,string|null>>(new Map());
+  const [folders,setFolders]=useState<Folder[]>([]);
+  const [openFolders,setOpenFolders]=useState<Set<string>>(storedOpenFolders);
+  const [renamingFolder,setRenamingFolder]=useState<{id:string;value:string}|null>(null);
+  const [creating,setCreating]=useState<Creating|null>(null);
+  const [focusRow,setFocusRow]=useState('');
+  const [drag,setDrag]=useState<Movable|null>(null);
+  // The folder id a drop would move into, '' for the top level.
+  const [dropOn,setDropOn]=useState<string|null>(null);
   // The saved page, or the summary an assistant wrote for it.
   const [view,setView]=useState<'page'|'summary'>(()=>new URLSearchParams(location.search).get('view')==='summary'?'summary':'page');
   const operation=useRef(0);
@@ -181,7 +202,28 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   const canvasOpen=useRef<string|null>(null);
   canvasOpen.current=canvasId;
 
-  async function openEntry(entry:Entry) {
+  useEffect(()=>{
+    try {localStorage.setItem(openFoldersKey,JSON.stringify([...openFolders]));} catch {}
+  },[openFolders]);
+  const folderIds=useMemo(()=>new Set(folders.map(folder=>folder.id)),[folders]);
+  // A document whose folder is gone sits at the top level.
+  const placeOf=(entry:Entry)=>entry.folder && folderIds.has(entry.folder) ? entry.folder : null;
+  function ancestors(id:string|null|undefined) {
+    const chain:string[]=[];
+    for (let at=id; at && !chain.includes(at); at=folders.find(folder=>folder.id===at)?.parent) chain.push(at);
+    return chain;
+  }
+  function reveal(id:string|null|undefined,list=folders) {
+    const chain:string[]=[];
+    for (let at=id; at && !chain.includes(at); at=list.find(folder=>folder.id===at)?.parent) chain.push(at);
+    if (chain.some(folder=>!openFolders.has(folder))) setOpenFolders(known=>new Set([...known,...chain]));
+  }
+  function toggleFolder(id:string) {
+    setOpenFolders(known=>{const next=new Set(known);if (!next.delete(id)) next.add(id);return next;});
+  }
+
+  async function openEntry(entry:Entry,list?:Folder[]) {
+    reveal(entry.folder,list);
     const current=++operation.current;
     setStatus('');
     try {
@@ -196,9 +238,11 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   }
   useEffect(()=>{
     let live=true;
-    void Promise.all([listLibrary(db,owner),listCanvases(db,owner).catch(()=>[] as CanvasEntry[])]).then(([items,drawings])=>{
+    void Promise.all([listLibrary(db,owner),listFolders(db,owner).catch(()=>[] as Folder[]),listCanvases(db,owner).catch(()=>[] as CanvasEntry[])])
+      .then(([items,saved,drawings])=>{
       if (!live) return;
       setEntries(items);
+      setFolders(saved);
       setCanvases(drawings);
       const query=new URLSearchParams(location.search);
       // A link shared to the installed app from another app's share sheet is imported right away.
@@ -208,7 +252,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       if (canvas) {openCanvas(canvas.id);return;}
       const previous=query.get('document');
       const entry=items.find(item=>item.id===previous) ?? items[0];
-      if (entry) void openEntry(entry);
+      if (entry) void openEntry(entry,saved);
       else if (drawings[0]) openCanvas(drawings[0].id);
       else if (previous || query.get('canvas')) address();
     }).catch(error=>{if (live) setStatus(errorText(error));})
@@ -245,7 +289,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
         importedAt:new Date().toISOString(),complete:capture.complete};
       setEntries(items=>{
         const existing=items.find(entry=>entry.id===item.id);
-        const next={...item,title:existing && existing.title!==existing.capturedTitle?existing.title:item.title};
+        const next={...item,title:existing && existing.title!==existing.capturedTitle?existing.title:item.title,folder:existing?.folder ?? null};
         return [next,...items.filter(entry=>entry.id!==item.id)];
       });
       setOpen({...pending,entry:item,snapshot});
@@ -297,6 +341,73 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       setStatus('Could not rename this document. '+errorText(error));
     }
   }
+  // Folders: create, rename, move and remove. Each change shows at once and is undone if the save fails.
+  async function addFolder(value:string) {
+    const draft=creating;
+    if (!draft || draft.busy) return;
+    // The name field stays until the folder exists, so the drawer stays open and focus moves to the new row.
+    setCreating({...draft,busy:true});
+    try {
+      const folder=await createFolder(db,owner,value,draft.parent);
+      setFolders(items=>[...items,folder]);
+      setOpenFolders(known=>new Set([...known,...ancestors(draft.parent),folder.id]));
+      setCreating(null);setFocusRow('folder-'+folder.id);
+      if (draft.move) await moveTo(draft.move,folder.id);
+    } catch (error) {
+      setCreating(null);
+      setStatus('Could not create the folder. '+errorText(error));
+    }
+  }
+  async function renameFolder(id:string,value:string) {
+    const folder=folders.find(item=>item.id===id);
+    setRenamingFolder(null);setFocusRow('folder-'+id);
+    if (!folder || !value.trim() || value.trim()===folder.name) return;
+    setFolders(items=>items.map(item=>item.id===id?{...item,name:value.trim()}:item));
+    try {await updateFolder(db,owner,id,{name:value});}
+    catch (error) {
+      setFolders(items=>items.map(item=>item.id===id?folder:item));
+      setStatus('Could not rename this folder. '+errorText(error));
+    }
+  }
+  // Whether item can go into folder: never a folder into itself or a folder inside it.
+  function canMove(item:Movable,folder:string|null) {
+    if (item.type==='page') return true;
+    return !folder || !ancestors(folder).includes(item.id);
+  }
+  async function moveTo(item:Movable,folder:string|null) {
+    if (!canMove(item,folder)) return;
+    if (folder) setOpenFolders(known=>new Set([...known,...ancestors(folder)]));
+    if (item.type==='page') {
+      const entry=entries.find(each=>each.id===item.id);
+      if (!entry || placeOf(entry)===folder) return;
+      setEntries(items=>items.map(each=>each.id===item.id?{...each,folder}:each));
+      try {await moveLibraryEntry(db,owner,item.id,folder);}
+      catch (error) {
+        setEntries(items=>items.map(each=>each.id===item.id?{...each,folder:entry.folder}:each));
+        setStatus('Could not move this document. '+errorText(error));
+      }
+    } else {
+      const moved=folders.find(each=>each.id===item.id);
+      if (!moved || moved.parent===folder) return;
+      setFolders(items=>items.map(each=>each.id===item.id?{...each,parent:folder}:each));
+      try {await updateFolder(db,owner,item.id,{parent:folder});}
+      catch (error) {
+        setFolders(items=>items.map(each=>each.id===item.id?moved:each));
+        setStatus('Could not move this folder. '+errorText(error));
+      }
+    }
+  }
+  async function deleteFolder(folder:Folder) {
+    const before={entries,folders};
+    setEntries(items=>items.map(each=>each.folder===folder.id?{...each,folder:folder.parent}:each));
+    setFolders(items=>items.filter(each=>each.id!==folder.id).map(each=>each.parent===folder.id?{...each,parent:folder.parent}:each));
+    try {await removeFolder(db,folder.id);}
+    catch (error) {
+      setEntries(before.entries);setFolders(before.folders);
+      setStatus('Could not remove this folder. '+errorText(error));
+    }
+  }
+
   async function copy(text:string) {
     try {await navigator.clipboard.writeText(text);setCopied(true);setTimeout(()=>setCopied(false),1600);}
     catch {setStatus('Copy this link: '+text);}
@@ -348,12 +459,13 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   },[pageMenu]);
   useEffect(()=>{if (!phone) setPageMenu(false);},[phone]);
 
-  const menuId=menu ? 'entry' in menu ? menu.entry.id : menu.canvas.id : null;
-  function showMenu(entry:Entry,anchor:HTMLElement) {
-    if (menuId===entry.id) {setMenu(null);return;}
+  const menuId=(menu?.entry ?? menu?.folder ?? menu?.canvas)?.id ?? null;
+  function showMenu(target:{entry:Entry}|{folder:Folder},anchor:HTMLElement) {
+    const id='entry' in target ? target.entry.id : target.folder.id;
+    if (menuId===id) {setMenu(null);return;}
     refreshActivity();
     const box=anchor.getBoundingClientRect();
-    setMenu({entry,left:Math.min(box.right+8,innerWidth-256),top:Math.max(8,Math.min(box.top,innerHeight-340))});
+    setMenu({...target,left:Math.min(box.right+8,innerWidth-256),top:Math.max(8,Math.min(box.top,innerHeight-340))});
   }
   function showCanvasMenu(canvas:CanvasEntry,anchor:HTMLElement) {
     if (menuId===canvas.id) {setMenu(null);return;}
@@ -391,10 +503,6 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   const drawerStatus:Status=entries.some(entry=>entry.id!==current?.id && activity.get(entry.id)?.unseenReply)
     || canvases.some(canvas=>canvas.id!==canvasId && canvas.aiEdit) ? 'reply'
     : saving.length || canvasSaving ? 'saving' : 'none';
-  const rows:Row[]=[
-    ...entries.map(entry=>({type:'page' as const,entry,at:entry.importedAt})),
-    ...canvases.map(canvas=>({type:'canvas' as const,canvas,at:canvas.createdAt})),
-  ].sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:0);
   const openCanvasEntry=canvases.find(item=>item.id===canvasId);
   const importField=importing
     ? <InlineInput label="Link to import" type="url" placeholder="https://…" value={url} onChange={setUrl} autoFocus emphasis
@@ -405,10 +513,99 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
         <CloseIcon size="sm"/>
       </IconButton>
     </InlineInput>
-    : <>
+    : <div className="wc-drawer-actions">
       <button type="button" className="wc-drawer-import" onClick={()=>setImporting(true)}><PlusIcon/>Import a link</button>
-      <button type="button" className="wc-drawer-import" onClick={()=>void newCanvas()}><CanvasIcon/>New canvas</button>
-    </>;
+      <button type="button" className="wc-drawer-import wc-drawer-folder" aria-label="New folder" title="New folder"
+        onClick={()=>setCreating({parent:null,value:''})}><FolderPlusIcon/></button>
+    </div>;
+  const canvasButton=!importing && <button type="button" className="wc-drawer-import" onClick={()=>void newCanvas()}><CanvasIcon/>New canvas</button>;
+
+  // The drawer's tree: at each level, folders by name, then documents newest first.
+  const statusFor=(entry:Entry)=>statusOf(entry,activity.get(entry.id),savingIds.has(entry.id));
+  function folderStatus(id:string):Status {
+    let best=0;
+    const inside=new Set([id]);
+    for (let grew=true; grew;) {
+      grew=false;
+      for (const folder of folders) if (folder.parent && inside.has(folder.parent) && !inside.has(folder.id)) {inside.add(folder.id);grew=true;}
+    }
+    for (const entry of entries) {
+      const place=placeOf(entry);
+      if (place && inside.has(place)) best=Math.max(best,urgency.indexOf(statusFor(entry)));
+    }
+    return urgency[best];
+  }
+  const nameField=(depth:number,key:string,label:string,value:string,onChange:(value:string)=>void,onSubmit:()=>void,onCancel:()=>void,busy=false)=>
+    <div key={key} className="app-rename wc-tree-input" style={indent(depth)}><InlineInput label={label} value={value} placeholder="Folder name"
+      autoFocus emphasis busy={busy} onChange={onChange} onSubmit={onSubmit} onCancel={onCancel}/></div>;
+  function level(parent:string|null,depth:number):React.ReactNode[] {
+    const rows:React.ReactNode[]=[];
+    if (creating && creating.parent===parent) rows.push(nameField(depth,'new-folder','New folder name',creating.value,
+      value=>setCreating({...creating,value}),()=>void addFolder(creating.value),()=>setCreating(null),creating.busy));
+    for (const folder of folders.filter(each=>each.parent===parent).sort((a,b)=>a.name.localeCompare(b.name))) {
+      const shown=openFolders.has(folder.id);
+      rows.push(renamingFolder?.id===folder.id
+        ? nameField(depth,folder.id,'Folder name',renamingFolder.value,value=>setRenamingFolder({id:folder.id,value}),
+          ()=>void renameFolder(folder.id,renamingFolder.value),()=>{setRenamingFolder(null);setFocusRow('folder-'+folder.id);})
+        : <FolderRow key={folder.id} id={'library-folder-'+folder.id} name={folder.name} open={shown} depth={depth}
+          status={shown?'none':folderStatus(folder.id)} menuOpen={menu?.folder?.id===folder.id} dropTarget={dropOn===folder.id}
+          dropFolder={folder.id} autoFocus={focusRow==='folder-'+folder.id}
+          onToggle={()=>toggleFolder(folder.id)} onMenu={anchor=>showMenu({folder},anchor)}
+          onDragStart={event=>startDrag(event,{type:'folder',id:folder.id})} onDragEnd={endDrag}/>);
+      if (!shown) continue;
+      const inside=level(folder.id,depth+1);
+      rows.push(...inside);
+      if (!inside.length) rows.push(<p key={folder.id+'-empty'} className="wc-tree-empty" style={indent(depth+1)} data-drop-folder={folder.id}>
+        No pages yet. Drag pages here.</p>);
+    }
+    // Pages and canvases, newest first. Canvases sit at the top level for now.
+    const files=[
+      ...entries.filter(each=>placeOf(each)===parent).map(entry=>({entry,canvas:undefined,at:entry.importedAt})),
+      ...(parent===null ? canvases.map(canvas=>({canvas,entry:undefined,at:canvas.createdAt})) : []),
+    ].sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:0);
+    for (const {entry,canvas} of files) {
+      const id=(entry ?? canvas)!.id;
+      if (renaming?.id===id) {
+        rows.push(<div key={id} className="app-rename wc-tree-input" style={indent(depth)}><InlineInput label={entry?'Document name':'Canvas name'}
+          value={renaming.value} autoFocus emphasis onChange={value=>setRenaming({id,value})} onSubmit={()=>void rename(id,renaming.value)}
+          onCancel={()=>{setRenaming(null);setRenamed(id);}}/></div>);
+      } else if (canvas) {
+        rows.push(<DocumentRow key={id} id={'library-canvas-'+id} title={canvas.title} kind="canvas" depth={depth} dropFolder={parent ?? ''}
+          current={canvasId===id} autoFocus={renamed===id} menuOpen={menuId===id}
+          status={canvasId===id && canvasSaving ? 'saving' : canvas.aiEdit ? 'reply' : 'none'}
+          onOpen={()=>{if (canvasId!==id) openCanvas(id);}} onMenu={anchor=>showCanvasMenu(canvas,anchor)}/>);
+      } else if (entry) rows.push(<DocumentRow key={entry.id} id={'library-source-'+entry.id} title={entry.title} kind={entry.kind} host={host(entry.source)}
+        icon={icons.get(entry.source) ?? undefined} depth={depth} dropFolder={parent ?? ''}
+        current={current?.id===entry.id && !canvasId} autoFocus={renamed===entry.id} menuOpen={menuId===entry.id}
+        status={statusFor(entry)}
+        onOpen={()=>{if (current?.id!==entry.id || canvasId) void openEntry(entry);}} onMenu={anchor=>showMenu({entry},anchor)}
+        onDragStart={event=>startDrag(event,{type:'page',id:entry.id})} onDragEnd={endDrag}/>);
+    }
+    return rows;
+  }
+  function startDrag(event:React.DragEvent,item:Movable) {
+    event.dataTransfer.effectAllowed='move';
+    event.dataTransfer.setData('text/plain',item.type==='page'?entries.find(each=>each.id===item.id)?.source ?? '':folders.find(each=>each.id===item.id)?.name ?? '');
+    setMenu(null);
+    setDrag(item);
+  }
+  // Both dragenter and dragover must accept the drop, or Chrome never treats the row as a drop target.
+  function hoverDrop(event:React.DragEvent) {
+    const place=dropTarget(event);
+    if (place===null) {setDropOn(null);return;}
+    event.preventDefault();event.dataTransfer.dropEffect='move';
+    setDropOn(place);
+  }
+  function endDrag() {setDrag(null);setDropOn(null);}
+  function dropTarget(event:React.DragEvent) {
+    const place=(event.target as Element).closest?.('[data-drop-folder]')?.getAttribute('data-drop-folder') ?? '';
+    return drag && canMove(drag,place || null) && !(drag.type==='folder' && drag.id===place) ? place : null;
+  }
+  // Every place a document or folder can go, for the Move to menu.
+  function places(parent:string|null=null,depth=0):{folder:Folder;depth:number}[] {
+    return folders.filter(each=>each.parent===parent).sort((a,b)=>a.name.localeCompare(b.name))
+      .flatMap(folder=>[{folder,depth},...places(folder.id,depth+1)]);
+  }
 
   return <div className="app">
     <main className="app-page" aria-label={current?.title ?? open?.snapshot.title ?? 'Saved page'}>
@@ -463,51 +660,77 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
     </PillGroup>}
     {status && <p className="app-toast wc-surface" role="alert">{status}
       <IconButton label="Dismiss" variant="quiet" size="sm" onClick={()=>setStatus('')}><CloseIcon size="sm"/></IconButton></p>}
-    <HoverDrawer label="My pages" button="My Pages" status={drawerStatus} onOpenChange={shown=>{setDrawerOpen(shown);if (shown) refreshActivity();}} keepOpen={!!menu || importing || !!renaming || !!removeTarget || !!removeCanvasTarget} footer={<>
+    <HoverDrawer label="My pages" button="My Pages" status={drawerStatus} onOpenChange={shown=>{setDrawerOpen(shown);if (shown) refreshActivity();}}
+      keepOpen={!!menu || importing || !!renaming || !!removeTarget || !!renamingFolder || !!creating || !!drag || !!removeCanvasTarget} footer={<>
       {importField}
+      {canvasButton}
       {importError && entries.length>0 && <p className="wc-drawer-error" role="alert">{importError}</p>}
       <button type="button" className="app-sign-out" onClick={()=>void db.auth.signOut()}>Sign out</button>
     </>}>
-      {newRows.map(job=><DocumentRow key={job.key} title={job.title} kind={job.kind} host={host(job.source)} status="saving"
-        onOpen={()=>{}} onMenu={()=>{}}/>)}
-      {rows.map(row=>{
-        const id=row.type==='page'?row.entry.id:row.canvas.id;
-        if (renaming?.id===id) return <div key={id} className="app-rename"><InlineInput label={row.type==='page'?'Document name':'Canvas name'}
-          value={renaming.value} autoFocus emphasis
-          onChange={value=>setRenaming({id,value})} onSubmit={()=>void rename(id,renaming.value)}
-          onCancel={()=>{setRenaming(null);setRenamed(id);}}/></div>;
-        if (row.type==='canvas') return <DocumentRow key={id} id={'library-canvas-'+id} title={row.canvas.title} kind="canvas"
-          current={canvasId===id} autoFocus={renamed===id} menuOpen={menuId===id}
-          status={canvasId===id && canvasSaving ? 'saving' : row.canvas.aiEdit ? 'reply' : 'none'}
-          onOpen={()=>{if (canvasId!==id) openCanvas(id);}} onMenu={anchor=>showCanvasMenu(row.canvas,anchor)}/>;
-        const entry=row.entry;
-        return <DocumentRow key={id} id={'library-source-'+id} title={entry.title} kind={entry.kind} host={host(entry.source)}
-          icon={icons.get(entry.source) ?? undefined}
-          current={current?.id===id && !canvasId} autoFocus={renamed===id} menuOpen={menuId===id}
-          status={statusOf(entry,activity.get(id),savingIds.has(id))}
-          onOpen={()=>{if (current?.id!==id || canvasId) void openEntry(entry);}} onMenu={anchor=>showMenu(entry,anchor)}/>;
-      })}
-      {!rows.length && !newRows.length && !loading && <p className="wc-drawer-empty">Imported documents and canvases appear here.</p>}
+      <div className="wc-tree" data-drop={dropOn==='' || undefined}
+        onDragEnter={hoverDrop} onDragOver={hoverDrop}
+        onDragLeave={event=>{if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropOn(null);}}
+        onDrop={event=>{
+          const place=dropTarget(event);
+          event.preventDefault();
+          if (drag && place!==null) void moveTo(drag,place || null);
+          endDrag();
+        }}>
+        {newRows.map(job=><DocumentRow key={job.key} title={job.title} kind={job.kind} host={host(job.source)} status="saving"
+          onOpen={()=>{}} onMenu={()=>{}}/>)}
+        {level(null,0)}
+        {!entries.length && !canvases.length && !newRows.length && !folders.length && !creating && !loading
+          && <p className="wc-drawer-empty">Imported documents and canvases appear here.</p>}
+      </div>
     </HoverDrawer>
-    {menu && 'canvas' in menu && <Menu label={'Actions for '+menu.canvas.title} className="app-menu" style={{left:menu.left,top:menu.top}} header={<>
+    {menu?.move && (()=>{
+      const item:Movable=menu.entry ? {type:'page',id:menu.entry.id} : {type:'folder',id:menu.folder!.id};
+      const here=menu.entry ? placeOf(menu.entry) : menu.folder!.parent;
+      const name=menu.entry?.title ?? menu.folder!.name;
+      const choice=(folder:string|null)=>{setMenu(null);void moveTo(item,folder);};
+      return <Menu label={'Move '+name} className="app-menu app-move-menu" style={{left:menu.left,top:menu.top,maxHeight:innerHeight-menu.top-8}} header={<>
+        <p className="wc-menu-title">Move to</p>
+        <p>{name}</p>
+      </>}>
+        <MenuItem disabled={here===null} onClick={()=>choice(null)}>
+          Top level{here===null && <CheckIcon size="sm" className="wc-menu-check"/>}</MenuItem>
+        {places().filter(({folder})=>item.type==='page' || canMove(item,folder.id) && item.id!==folder.id).map(({folder,depth})=><MenuItem key={folder.id} icon={<FolderIcon/>} className="wc-menu-folder" style={indent(depth)}
+          disabled={here===folder.id}
+          onClick={()=>choice(folder.id)}>{folder.name}{here===folder.id && <CheckIcon size="sm" className="wc-menu-check"/>}</MenuItem>)}
+        <MenuDivider/>
+        <MenuItem icon={<FolderPlusIcon/>} onClick={()=>{setMenu(null);setCreating({parent:null,value:'',move:item});}}>New folder</MenuItem>
+      </Menu>;
+    })()}
+    {menu?.folder && !menu.move && <Menu label={'Actions for folder '+menu.folder.name} className="app-menu" style={{left:menu.left,top:menu.top}} header={
+      <p className="wc-menu-title">{menu.folder.name}</p>}>
+      <MenuItem icon={<FolderPlusIcon/>} onClick={()=>{const folder=menu.folder!;setMenu(null);
+        setOpenFolders(known=>new Set([...known,folder.id]));setCreating({parent:folder.id,value:''});}}>New folder inside</MenuItem>
+      <MenuItem icon={<PencilIcon/>} onClick={()=>{setRenamingFolder({id:menu.folder!.id,value:menu.folder!.name});setMenu(null);}}>Rename</MenuItem>
+      <MenuItem icon={<MoveIcon/>} onClick={()=>setMenu({...menu,move:true})}>Move to…</MenuItem>
+      <MenuDivider/>
+      <MenuItem icon={<TrashIcon/>} danger detail="What it holds moves up a level" onClick={()=>{const folder=menu.folder!;setMenu(null);void deleteFolder(folder);}}>
+        Remove folder</MenuItem>
+    </Menu>}
+    {menu?.canvas && <Menu label={'Actions for '+menu.canvas.title} className="app-menu" style={{left:menu.left,top:menu.top}} header={<>
       <p className="wc-menu-title">{menu.canvas.title}</p>
       <p>Canvas · Created {savedOn(menu.canvas.createdAt)}</p>
       {menu.canvas.aiEdit && <p>Edited by {menu.canvas.aiEdit.agent}</p>}
     </>}>
       <MenuItem icon={<LinkIcon/>} detail="Paste it to your AI assistant and ask for changes"
-        onClick={()=>{void copy(canvasLink(menu.canvas.id));setMenu(null);}}>Copy link for AI</MenuItem>
-      <MenuItem icon={<PencilIcon/>} onClick={()=>{setRenaming({id:menu.canvas.id,value:menu.canvas.title});setMenu(null);}}>Rename</MenuItem>
+        onClick={()=>{void copy(canvasLink(menu.canvas!.id));setMenu(null);}}>Copy link for AI</MenuItem>
+      <MenuItem icon={<PencilIcon/>} onClick={()=>{setRenaming({id:menu.canvas!.id,value:menu.canvas!.title});setMenu(null);}}>Rename</MenuItem>
       <MenuDivider/>
-      <MenuItem icon={<TrashIcon/>} danger onClick={()=>{setRemoveCanvasTarget(menu.canvas);setMenu(null);}}>Delete canvas</MenuItem>
+      <MenuItem icon={<TrashIcon/>} danger onClick={()=>{setRemoveCanvasTarget(menu.canvas!);setMenu(null);}}>Delete canvas</MenuItem>
     </Menu>}
-    {menu && 'entry' in menu && <Menu label={'Actions for '+menu.entry.title} className="app-menu" style={{left:menu.left,top:menu.top}} header={<>
+    {menu?.entry && !menu.move && <Menu label={'Actions for '+menu.entry.title} className="app-menu" style={{left:menu.left,top:menu.top}} header={<>
       <p className="wc-menu-title">{menu.entry.title}</p>
       <p>{host(menu.entry.source)} · Saved {savedOn(menu.entry.importedAt)}</p>
       <p>{summary(activity.get(menu.entry.id))}</p>
     </>}>
       <MenuItem icon={<OpenIcon/>} onClick={()=>{open_(menu.entry.source);setMenu(null);}}>Open live page</MenuItem>
       <MenuItem icon={<LinkIcon/>} onClick={()=>{void copy(shareLink(menu.entry.id));setMenu(null);}}>Copy share link</MenuItem>
-      <MenuItem icon={<PencilIcon/>} onClick={()=>{setRenaming({id:menu.entry.id,value:menu.entry.title});setMenu(null);}}>Rename</MenuItem>
+      <MenuItem icon={<PencilIcon/>} onClick={()=>{setRenaming({id:menu.entry!.id,value:menu.entry!.title});setMenu(null);}}>Rename</MenuItem>
+      <MenuItem icon={<MoveIcon/>} onClick={()=>setMenu({...menu,move:true})}>Move to…</MenuItem>
       <MenuItem icon={<RefreshIcon/>} detail="Re-captures the page and keeps your threads"
         disabled={savingIds.has(menu.entry.id)}
         onClick={()=>{const entry=menu.entry;setMenu(null);void startImport(entry.source,entry);}}>Save a fresh copy</MenuItem>

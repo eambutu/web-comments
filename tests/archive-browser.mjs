@@ -8,6 +8,7 @@ import { chromium } from 'playwright-core';
 import { articleSnapshots } from '../dist/import-document.js';
 import { inspectVideos } from '../scripts/import-audit-report.mjs';
 import { verifySourceRemoval } from './library-removal-browser.mjs';
+import { verifyFolders } from './library-folders-browser.mjs';
 
 const url=new URL('https://publication.example/research/story');
 const siteIcon='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGUlEQVR4nGPQq436TwlmGDVg1IBRA4aLAQA5aQQfHKGHugAAAABJRU5ErkJggg==';
@@ -71,7 +72,7 @@ async function verify() {
     await page.addInitScript(session=>localStorage.setItem('sb-127-auth-token',JSON.stringify(session)),{
       access_token:token,refresh_token:'fixture',token_type:'bearer',expires_at:exp,expires_in:3600,user,
     });
-    const storage=new Map(),library=new Map(),threads=[],messages=[],outside=[],saved=[];
+    const storage=new Map(),library=new Map(),folders=new Map(),threads=[],messages=[],outside=[],saved=[];
     const {videoFiles=[],...snapshotResponse}=snapshot;
     const attachments=new Map(videoFiles.map(({video,body})=>[owner+'/media/'+video.digest+'.mp4',body]));
     let row;
@@ -166,7 +167,12 @@ async function verify() {
           assert.equal(address.searchParams.get('owner'),'eq.'+owner);
           const entry=library.get(target);
           if (!entry) return json([]);
-          entry.title=req.postDataJSON().title;
+          const change=req.postDataJSON();
+          if ('title' in change) entry.title=change.title;
+          if ('folder_id' in change) {
+            if (change.folder_id && !folders.has(change.folder_id)) return json({code:'23503',message:'foreign key violation'},409);
+            entry.folder_id=change.folder_id;
+          }
           return json([{page_id:target}]);
         }
         if (req.method()==='DELETE') {
@@ -176,6 +182,32 @@ async function verify() {
           return route.fulfill({status:204});
         }
         return json(target?[library.get(target)].filter(Boolean):[...library.values()]);
+      }
+      if (path==='/rest/v1/wc_folders') {
+        const target=address.searchParams.get('id')?.slice(3);
+        if (req.method()==='POST') {
+          const input=req.postDataJSON();
+          assert.equal(input.owner,owner);
+          const folder={id:randomUUID(),name:input.name,parent_id:input.parent_id};
+          folders.set(folder.id,folder);
+          return json(folder,201);
+        }
+        if (req.method()==='PATCH') {
+          assert.equal(address.searchParams.get('owner'),'eq.'+owner);
+          const folder=folders.get(target);
+          if (!folder) return json([]);
+          Object.assign(folder,req.postDataJSON());
+          return json([{id:target}]);
+        }
+        return json([...folders.values()].sort((a,b)=>a.name.localeCompare(b.name)));
+      }
+      if (path==='/rest/v1/rpc/wc_remove_folder') {
+        const {folder:target}=req.postDataJSON();
+        const folder=folders.get(target);
+        for (const entry of library.values()) if (entry.folder_id===target) entry.folder_id=folder.parent_id;
+        for (const other of folders.values()) if (other.parent_id===target) other.parent_id=folder.parent_id;
+        folders.delete(target);
+        return json(null);
       }
       if (path==='/rest/v1/wc_pages') return json(row && address.searchParams.get('source_url')==='eq.'+url.href?[{id,latest_version:version}]:[]);
       if (path==='/rest/v1/wc_threads') return json(threads);
@@ -355,6 +387,8 @@ async function verify() {
       entry.wc_pages.source_url=new URL(title,url).href;
       library.set(entry.page_id,entry);
     }
+    await verifyFolders(page);
+    console.log('Verified folders in the documents drawer: create, move, drag, nest, collapse, rename and remove');
     await verifySourceRemoval(page,url.href);
     console.log('Verified the documents drawer: rename, menu and removal with mouse, touch and keyboard');
   } finally {

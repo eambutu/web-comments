@@ -18,6 +18,8 @@ Web Comments lets you save a webpage or PDF, comment on any passage, and get rep
 
 The top-right **Live page** opens the original URL, and **Share** copies the saved page's link. The bottom-right pill shows how many threads the page has and steps through them.
 
+Group pages into folders with the folder button next to **Import a link**. Drag a page onto a folder, or use **Move to…** in its ⋯ menu. Folders can hold folders. Click a folder to open or close it; a closed folder shows the most urgent status inside it. Removing a folder keeps what it held and moves it up a level.
+
 Each document in the drawer shows at most one status, with no numbers:
 
 | Status | Meaning |
@@ -144,7 +146,7 @@ npm run import:preview -- --screenshot --browser /path/to/chromium --focus 'figu
 
 Open `dist/import-previews/index.html` for the pages, screenshots, and measurements. Choose a separate directory with `--out` to keep screenshots from earlier runs. To replay a fixed capture offline, pass `--source captured.html --assets directory` with the original URL. Organize captured resources as `directory/hostname/path/to/file`. The older `--images directory` option also accepts a flat folder of same-site images.
 
-Run `npm run test:archive` for the browser integration test. Set `CHROMIUM_PATH` to Chrome or a Chromium build with H.264 playback. The test starts the built library with local account and Storage fixtures, imports from the documents drawer, plays and seeks a saved MP4, posts a passage comment, and checks the video and highlight after reopening. It also opens a version saved by the retired Reader and checks that its comments still highlight in the saved layout, then renames and removes documents from the drawer by mouse, touch and keyboard.
+Run `npm run test:archive` for the browser integration test. Set `CHROMIUM_PATH` to Chrome or a Chromium build with H.264 playback. The test starts the built library with local account and Storage fixtures, imports from the documents drawer, plays and seeks a saved MP4, posts a passage comment, and checks the video and highlight after reopening. It also opens a version saved by the retired Reader and checks that its comments still highlight in the saved layout, then groups documents into nested folders by menu and by drag, and renames and removes documents from the drawer by mouse, touch and keyboard.
 
 Run `npm run test:figures` to check a script-drawn canvas figure in the saved layout. Pass `-- --archive bundle.json --screenshot figure.png --selector '#figure-id'` to check a saved bundle.
 

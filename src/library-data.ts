@@ -11,7 +11,11 @@ export type Entry = {
   id:string;title:string;source:string;kind:'html'|'pdf';importedAt:string;
   // The captured title, shown when a person clears a rename.
   capturedTitle?:string;complete?:boolean;
+  // The folder holding it, or null at the top level.
+  folder?:string|null;
 };
+// A folder in the drawer. Folders hold documents and other folders; later file types get their own folder column.
+export type Folder = {id:string;name:string;parent:string|null};
 // Per-document comment state for the drawer, from wc_library_activity.
 export type Activity = {open:number;pending:number;waiting:boolean;responding:boolean;unseenReply:boolean};
 type SavedArticle={
@@ -30,19 +34,19 @@ type Version={
   fingerprint:string;content_hash:string;inline_text:string|null;text_path:string|null;
 };
 type JoinedEntry={
-  page_id:string;version_id:string;imported_at:string;owner:string;title:string|null;
+  page_id:string;folder_id?:string|null;version_id:string;imported_at:string;owner:string;title:string|null;
   wc_pages:{source_url:string};wc_versions:Version;snapshot_html:string|null;
 };
 
 export async function listLibrary(db:SupabaseClient, owner:string) {
   const items:Entry[]=[];
   for (let offset=0; ; offset+=500) {
-    const {data,error}=await db.from('wc_library').select('page_id,imported_at,title,wc_pages!inner(source_url),wc_versions!inner(title,kind,complete)').eq('owner',owner)
+    const {data,error}=await db.from('wc_library').select('page_id,imported_at,title,folder_id,wc_pages!inner(source_url),wc_versions!inner(title,kind,complete)').eq('owner',owner)
       .order('imported_at',{ascending:false}).order('page_id').range(offset,offset+499);
     if (error) throw error;
     for (const row of data as unknown as JoinedEntry[]) {
       items.push({id:row.page_id,source:row.wc_pages.source_url,title:row.title || row.wc_versions.title,
-        capturedTitle:row.wc_versions.title,kind:row.wc_versions.kind,importedAt:row.imported_at,complete:row.wc_versions.complete});
+        capturedTitle:row.wc_versions.title,kind:row.wc_versions.kind,importedAt:row.imported_at,complete:row.wc_versions.complete,folder:row.folder_id ?? null});
     }
     if (data.length<500) return items;
   }
@@ -57,6 +61,36 @@ export async function removeLibraryEntry(db:SupabaseClient,owner:string,id:strin
 export async function renameLibraryEntry(db:SupabaseClient,owner:string,id:string,title:string) {
   const value=title.trim().slice(0,300) || null;
   const {data,error}=await db.from('wc_library').update({title:value}).eq('owner',owner).eq('page_id',id).select('page_id');
+  if (error) throw error;
+  if (!data?.length) throw new Error('This document is unavailable in your library.');
+}
+
+export async function listFolders(db:SupabaseClient,owner:string) {
+  const {data,error}=await db.from('wc_folders').select('id,name,parent_id').eq('owner',owner).order('name');
+  if (error) throw error;
+  return (data as {id:string;name:string;parent_id:string|null}[]).map(row=>({id:row.id,name:row.name,parent:row.parent_id}) as Folder);
+}
+const folderName=(name:string)=>name.trim().slice(0,120) || 'Untitled folder';
+export async function createFolder(db:SupabaseClient,owner:string,name:string,parent:string|null) {
+  const {data,error}=await db.from('wc_folders').insert({owner,name:folderName(name),parent_id:parent}).select('id,name,parent_id').single();
+  if (error) throw error;
+  return {id:data.id,name:data.name,parent:data.parent_id} as Folder;
+}
+export async function updateFolder(db:SupabaseClient,owner:string,id:string,change:{name?:string;parent?:string|null}) {
+  const values:{name?:string;parent_id?:string|null}={};
+  if (change.name!==undefined) values.name=folderName(change.name);
+  if (change.parent!==undefined) values.parent_id=change.parent;
+  const {data,error}=await db.from('wc_folders').update(values).eq('owner',owner).eq('id',id).select('id');
+  if (error) throw error;
+  if (!data?.length) throw new Error('This folder is unavailable.');
+}
+// Removing a folder moves what it held up one level.
+export async function removeFolder(db:SupabaseClient,id:string) {
+  const {error}=await db.rpc('wc_remove_folder',{folder:id});
+  if (error) throw error;
+}
+export async function moveLibraryEntry(db:SupabaseClient,owner:string,id:string,folder:string|null) {
+  const {data,error}=await db.from('wc_library').update({folder_id:folder}).eq('owner',owner).eq('page_id',id).select('page_id');
   if (error) throw error;
   if (!data?.length) throw new Error('This document is unavailable in your library.');
 }
