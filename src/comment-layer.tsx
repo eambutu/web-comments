@@ -312,6 +312,20 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
   }
   adapter.doc.addEventListener('selectionchange',selectionChanged,{signal});
   adapter.doc.fonts?.addEventListener('loadingdone',changed,{signal});
+  // On a touch screen, tapping a highlighted link opens its thread rather than the link, which a long
+  // press still offers. Otherwise a comment on a link could only be reached from the threads list.
+  adapter.doc.addEventListener('click',event=>{
+    if (!touch() || event.button!==0 || !(event.target instanceof Element) || !event.target.closest('a[href]')
+      || !adapter.doc.getSelection()?.isCollapsed) return;
+    const id=threadAt(event);
+    if (!id) return;
+    event.preventDefault();event.stopImmediatePropagation();
+    openThread(id);
+  },{capture:true,signal});
+  function threadAt(event:MouseEvent) {
+    const offset=translate(new DOMRect(event.clientX,event.clientY,0,0),adapter.doc.defaultView!) ?? new DOMRect(event.clientX,event.clientY,0,0);
+    return open().find(thread=>targets.get(thread.id)!.hit(offset.x,offset.y))?.id;
+  }
   // Clicking a highlighted passage opens its thread.
   adapter.doc.addEventListener('click',event=>{
     if (event.defaultPrevented || event.button!==0 || !adapter.doc.getSelection()?.isCollapsed || !(event.target instanceof Element)

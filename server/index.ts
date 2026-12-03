@@ -235,7 +235,7 @@ app.get(['/oauth/consent','/library','/playground','/signup','/sign-in','/extens
   if (/\/(?:sign-in|signup)\/?$/.test(req.path)) res.set('Cache-Control','no-store');
   const realtime = supabaseUrl.replace(/^http(s?):/, 'ws$1:');
   const path=req.path.replace(/\/$/,'');
-  const images=path==='/library'?"img-src data:; frame-src 'self'; ":'';
+  const images=path==='/library'?"img-src data:; frame-src 'self'; manifest-src 'self'; ":'';
   res.set('Content-Security-Policy', `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; worker-src 'self'; ${images} connect-src ${supabaseUrl} ${realtime} 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`);
   res.set('Referrer-Policy','no-referrer');
   const page=path==='/library'?'library.html':path==='/playground'?'playground.html':'index.html';

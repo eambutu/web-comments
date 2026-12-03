@@ -42,6 +42,9 @@ await Promise.all([
   cp('node_modules/pdfjs-dist/LICENSE','dist/web/assets/PDFJS-LICENSE'),
 ]);
 
+// The installable app's manifest and icons, after the bundles have made the assets folder.
+await cp('src/app-icons','dist/web/assets',{recursive:true});
+
 const extensionFiles = await readdir('dist/extension',{recursive:true,withFileTypes:true});
 const archiveFiles = await Promise.all(extensionFiles.filter(file => file.isFile()).map(async file => {
   const path = file.parentPath + '/' + file.name;

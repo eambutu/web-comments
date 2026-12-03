@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { chromium, devices } from 'playwright-core';
 
 // The web app on a phone, against local API responses: the slim top bar, touch rows in the
@@ -14,7 +14,8 @@ const source='https://publication.example/research/cities';
 const paragraphs=Array.from({length:14},(_,index)=>`Paragraph ${index+1}. Trees cool city streets by several degrees, and the effect grows with canopy cover along narrow streets in summer.`);
 paragraphs[5]='The study measured 40 streets over two summers, with paired shaded and unshaded blocks.';
 const text=['Urban shade',...paragraphs].join('\n');
-const markup='<article><h1>Urban shade</h1>'+paragraphs.map(p=>'<p>'+p+'</p>').join('')+'</article>';
+// One passage is a link, to check that tapping a highlighted link opens its thread on a phone.
+const markup='<article><h1>Urban shade</h1>'+paragraphs.map((p,index)=>'<p>'+(index===8?p.replace('canopy cover','<a href="https://example.com/canopy">canopy cover</a>'):p)+'</p>').join('')+'</article>';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 
 async function verify() {
@@ -33,7 +34,9 @@ async function verify() {
     const context=await browser.newContext({...phone,viewport:{width:390,height:740},deviceScaleFactor:shots?2:1});
     const page=await context.newPage();
     page.setDefaultTimeout(7000);
-    const owner=randomUUID(),ids=[randomUUID(),randomUUID()],version=randomUUID();
+    const owner=randomUUID(),ids=[randomUUID(),randomUUID(),randomUUID()],version=randomUUID();
+    const pdf=await readFile('src/urban-shade.pdf');
+    const imports=[];
     const exp=Math.floor(Date.now()/1000)+3600;
     const b64=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
     const token=b64({alg:'HS256',typ:'JWT'})+'.'+b64({sub:owner,exp,role:'authenticated',aud:'authenticated'})+'.fixture';
@@ -44,7 +47,9 @@ async function verify() {
     const row=(id,title)=>({page_id:id,version_id:version,owner,title:null,imported_at:new Date().toISOString(),wc_pages:{source_url:source+'/'+id},
       wc_versions:{title,kind:'html',complete:true,extraction_note:'',content_hash:digest(text),inline_text:text,text_path:null,pdf_path:null,
         fingerprint:digest(JSON.stringify([digest(text),'html',true,'',null,digest(markup)]))},snapshot_html:markup});
-    const rows=[row(ids[0],'Urban shade'),row(ids[1],'A second saved page')];
+    const pdfRow={...row(ids[2],'Urban shade (PDF)'),snapshot_html:null};
+    pdfRow.wc_versions={...pdfRow.wc_versions,kind:'pdf',pdf_path:owner+'/urban-shade.pdf'};
+    const rows=[row(ids[0],'Urban shade'),row(ids[1],'A second saved page'),pdfRow];
     const threads=[],messages=[];
     await page.routeWebSocket('**/realtime/v1/websocket*',()=>{});
     await page.route('**/*',async route=>{
@@ -58,6 +63,8 @@ async function verify() {
         return json(id?rows.filter(entry=>entry.page_id===id):rows);
       }
       if (path==='/rest/v1/rpc/wc_library_activity') return json([]);
+      if (path.startsWith('/storage/v1/object/') && path.endsWith('urban-shade.pdf')) return route.fulfill({status:200,body:pdf,contentType:'application/pdf'});
+      if (path==='/api/import') {imports.push(req.postDataJSON());return json({error:'Fixture: imports are not served here.'},422);}
       if (path==='/rest/v1/wc_pages') return json([{id:ids[0],latest_version:version,summary_requested_at:null}]);
       if (path==='/rest/v1/wc_summaries' || path==='/rest/v1/wc_summary_settings' || path==='/rest/v1/wc_folders') return json([]);
       if (path==='/rest/v1/wc_threads') return json(threads);
@@ -157,7 +164,45 @@ async function verify() {
     assert.match(await page.locator('[data-web-comments-layer]').locator('.wc-threads-pill').textContent(),/1 thread/);
     await shot('7-highlight');
 
+    // A highlighted link opens its thread when tapped, and the page stays put.
+    await page.evaluate(()=>{
+      const link=document.querySelector('.app-page a[href="https://example.com/canopy"]');
+      link.scrollIntoView({block:'center'});
+      const range=document.createRange();range.selectNodeContents(link);
+      getSelection().removeAllRanges();getSelection().addRange(range);
+    });
+    await button.tap();
+    await sheet.getByLabel('Comment',{exact:true}).fill('Which canopy measure?');
+    await sheet.getByLabel('Comment',{exact:true}).press('Enter');
+    await sheet.getByText('Which canopy measure?').waitFor();
+    await page.mouse.click(195,bar.bottom+30);
+    await sheet.waitFor({state:'hidden'});
+    const address=page.url();
+    await page.locator('.app-page a[href="https://example.com/canopy"]').tap();
+    await sheet.getByText('Which canopy measure?').waitFor();
+    assert.equal(page.url(),address,'the link did not navigate');
+    await shot('8-link-thread');
+    await page.mouse.click(195,bar.bottom+30);
+
+    // PDF pages fit the phone's width.
+    await page.goto(origin+'/library?document='+ids[2]);
+    const firstSheet=page.locator('.sheet').first();
+    await firstSheet.waitFor();
+    const sheetWidth=(await firstSheet.boundingBox()).width;
+    assert.ok(sheetWidth<=390-12 && sheetWidth>=390-40,'the PDF page fits the width: '+sheetWidth);
+    await shot('9-pdf');
+
+    // A link shared from another app (Android share sheet) starts an import.
+    await page.goto(origin+'/library?title=Shade&text='+encodeURIComponent('Worth reading https://news.example/shade-study'));
+    await page.waitForFunction(()=>!location.search.includes('text='));
+    await expectImport(imports,'https://news.example/shade-study');
+    const manifest=await (await page.request.get(origin+'/assets/manifest.webmanifest')).json();
+    assert.equal(manifest.share_target.action,'/library');
+    assert.equal((await page.request.get(origin+'/assets/icon-192.png')).status(),200);
+
     // On a wide screen the floating controls come back.
+    await page.goto(origin+'/library?document='+ids[0]);
+    await page.locator('.app-topbar').waitFor();
     await page.setViewportSize({width:1100,height:800});
     await page.locator('.app-topbar').waitFor({state:'detached'});
     await page.getByText('Live page').waitFor();
@@ -165,6 +210,11 @@ async function verify() {
     await browser?.close();
     service.kill();
   }
+}
+
+async function expectImport(imports,url) {
+  for (let tries=0;tries<50 && !imports.length;tries++) await new Promise(done=>setTimeout(done,100));
+  assert.equal(imports[0]?.url,url,'the shared link is imported');
 }
 
 if (shots) await mkdir(shots,{recursive:true});

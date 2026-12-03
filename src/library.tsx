@@ -62,6 +62,15 @@ const savedOn=(value:string)=>new Date(value).toLocaleDateString(undefined,{mont
 function topControls() {
   return Math.max(0,...[...document.querySelectorAll('.app-topbar,.app-actions,.app-tabs,.wc-drawer-tab')].map(node=>node.getBoundingClientRect().bottom));
 }
+// Android's share sheet opens /library?url=…&text=…&title=… (see manifest.webmanifest). Many apps put
+// the link in the text, sometimes after a title.
+function sharedLink(params:URLSearchParams) {
+  for (const value of [params.get('url'),params.get('text'),params.get('title')]) {
+    const match=value?.match(/https?:\/\/\S+/);
+    if (match) return match[0];
+  }
+  return null;
+}
 // Phones get one slim bar across the top instead of three floating groups. Keep in step with library.css.
 const phoneQuery='(max-width:640px), (max-height:500px)';
 function usePhone() {
@@ -153,9 +162,12 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
     void listLibrary(db,owner).then(items=>{
       if (!live) return;
       setEntries(items);
-      const previous=new URLSearchParams(location.search).get('document');
+      const params=new URLSearchParams(location.search);
+      const previous=params.get('document'),shared=sharedLink(params);
       const entry=items.find(item=>item.id===previous) ?? items[0];
-      if (entry) void openEntry(entry);
+      // A link shared to the installed app from another app's share sheet is imported right away.
+      if (shared) {address();void startImport(shared);}
+      else if (entry) void openEntry(entry);
       else if (previous) address();
     }).catch(error=>{if (live) setStatus(errorText(error));})
       .finally(()=>{if (live) setLoading(false);});
