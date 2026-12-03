@@ -107,6 +107,9 @@
   --wc-menu-width: 248px;
   --wc-drawer-tab-height: 38px;
   --wc-float-gap: 8px;
+  /* Phones: the slim top bar, and finger-sized rows and buttons. */
+  --wc-topbar-height: 52px;
+  --wc-touch-target: 44px;
 
   /* Radii */
   --wc-radius-xs: 5px;
@@ -127,6 +130,7 @@
 
   /* Layers, inside the app or the overlay's own stacking context */
   --wc-z-page: 0;
+  --wc-z-topbar: 5;
   --wc-z-controls: 10;
   --wc-z-card: 20;
   --wc-z-drawer: 30;

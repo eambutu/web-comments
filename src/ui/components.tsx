@@ -136,8 +136,8 @@ export function MenuItem({icon,children,detail,danger=false,...rest}:{icon?:Reac
 export const MenuDivider=()=><div className="wc-menu-divider" role="separator"/>;
 
 // The floating "Comment" bar shown over a text selection.
-export function SelectionBar({onComment,style}:{onComment:()=>void;style?:React.CSSProperties}) {
-  return <div className="wc-selection-bar" style={style}>
+export function SelectionBar({onComment,style,docked=false}:{onComment:()=>void;style?:React.CSSProperties;docked?:boolean}) {
+  return <div className={cx('wc-selection-bar',docked && 'wc-selection-bar-docked')} style={style}>
     <button type="button" onMouseDown={event=>event.preventDefault()} onClick={onComment}>Comment<kbd>C</kbd></button>
   </div>;
 }

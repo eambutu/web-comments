@@ -71,7 +71,7 @@ export async function verifySourceRemoval(page,sourceUrl) {
   await page.mouse.move(370,800);
   await drawer.waitFor({state:'detached'});
   await tab.tap();
-  await row('Field notebook').getByRole('button',{name:'Field notebook'}).tap();
+  await row('Field notebook').getByRole('button',{name:'Field notebook',exact:true}).tap();
   await opened('Field notebook').waitFor();
   const notebookAddress=page.url();
   assert.notEqual(notebookAddress,firstAddress);

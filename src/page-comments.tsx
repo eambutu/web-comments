@@ -6,8 +6,9 @@ import type { Capture } from './model';
 import { Conversation, type CardView, type SendToPage } from './inline-conversation';
 
 // In-page comments for the web app and the playground: the shared layer plus the thread card.
-export function PageComments({adapter,store,source,alwaysShowPill=false,prepare,topInset}:{
-  adapter:()=>PageAdapter;store:CommentStore;source:string;alwaysShowPill?:boolean;topInset?:()=>number;
+// covered: something fills the screen over the page, such as the drawer on a phone, so the pill and Comment button step aside.
+export function PageComments({adapter,store,source,alwaysShowPill=false,prepare,topInset,covered=false}:{
+  adapter:()=>PageAdapter;store:CommentStore;source:string;alwaysShowPill?:boolean;topInset?:()=>number;covered?:boolean;
   prepare?:(capture:Capture)=>Promise<Capture>;
 }) {
   const [surface]=useState(()=>document.createElement('div'));
@@ -15,6 +16,9 @@ export function PageComments({adapter,store,source,alwaysShowPill=false,prepare,
   const [missing,setMissing]=useState<string[]>([]);
   const [resolveRequests,setResolveRequests]=useState(0);
   const layer=useRef<ReturnType<typeof commentLayer>|null>(null);
+  const coveredRef=useRef(covered);
+  coveredRef.current=covered;
+  useLayoutEffect(()=>{layer.current?.setCovered(covered);},[covered]);
   const send=useCallback<SendToPage>(message=>layer.current?.receive(message),[]);
   useLayoutEffect(()=>{
     const controls=commentLayer({
@@ -26,6 +30,7 @@ export function PageComments({adapter,store,source,alwaysShowPill=false,prepare,
       },
     });
     layer.current=controls;
+    controls.setCovered(coveredRef.current);
     const size=new ResizeObserver(()=>{
       const card=surface.firstElementChild as HTMLElement|null;
       if (card?.offsetHeight) controls.receive({type:'height',pixels:card.offsetHeight});
