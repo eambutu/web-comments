@@ -32,10 +32,10 @@ export const IconButton=forwardRef<HTMLButtonElement,{label:string;variant?:'gho
     className={cx('wc-icon-button','wc-icon-button-'+variant,'wc-icon-button-'+size,className)} {...rest}>{children}</button>;
 });
 
-export type Status='incomplete'|'saving'|'reply'|'waiting'|'responding'|'none';
+export type Status='incomplete'|'saving'|'reply'|'responding'|'none';
 export const statusLabels:Record<Status,string>={
   incomplete:'Import incomplete',saving:'Saving',reply:'New AI reply',
-  waiting:'Needs sending to AI',responding:'AI is responding',none:'',
+  responding:'AI is responding',none:'',
 };
 // The drawer's per-document state. No numbers: color and motion carry it.
 export function StatusIndicator({state}:{state:Status}) {
