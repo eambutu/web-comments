@@ -243,7 +243,7 @@ app.get(['/oauth/consent','/library','/playground','/signup','/sign-in','/extens
   const realtime = supabaseUrl.replace(/^http(s?):/, 'ws$1:');
   const path=req.path.replace(/\/$/,'');
   // The library also hosts the tldraw canvas: its icons are files, and exports draw through blob URLs.
-  const images=path==='/library'?"img-src data: blob: 'self'; frame-src 'self'; ":'';
+  const images=path==='/library'?"img-src data: blob: 'self'; frame-src 'self'; manifest-src 'self'; ":'';
   // The canvas editor (tldraw) adds <style> elements, such as its license watermark, and style
   // attributes in rich text, so the library allows inline styles. Scripts stay same-origin only.
   const styles=path==='/library'?"style-src 'self' 'unsafe-inline'":"style-src 'self'";

@@ -76,7 +76,10 @@ export function pdfDocument({source,assets,status,pages,onTitle,deriveTitle=fals
         if (operation !== current) return;
         try {
           const page = await doc.getPage(number);
-          const viewport = page.getViewport({scale:1.25});
+          // 1.25x on a wide screen; on a phone, the page fits the width so it reads without sideways scrolling.
+          const natural = page.getViewport({scale:1});
+          const room = pages.clientWidth - 2*parseFloat(getComputedStyle(pages).paddingLeft || '0');
+          const viewport = page.getViewport({scale:room>0 ? Math.min(1.25,room/natural.width) : 1.25});
           const extracted = await page.getTextContent({includeMarkedContent:false});
           const items = extracted.items.flatMap(item => 'str' in item ? [item] : []);
           if (number===1 && deriveTitle) {

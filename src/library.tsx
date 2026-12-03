@@ -17,7 +17,7 @@ import { PageComments } from './page-comments';
 import { SummaryView } from './summary-view';
 import {
   CanvasIcon, CheckIcon, DocumentRow, ExternalIcon, FolderIcon, FolderPlusIcon, FolderRow, HoverDrawer, MoveIcon, InlineInput, LinkIcon, Menu, MenuDivider, MenuItem, OpenIcon, PencilIcon, PillButton,
-  PillGroup, PillLink, PlusIcon, RefreshIcon, TrashIcon, CloseIcon, IconButton, SparkleIcon, ViewTabs, type Status,
+  PillGroup, PillLink, PlusIcon, RefreshIcon, TrashIcon, CloseIcon, IconButton, MoreIcon, SparkleIcon, ViewTabs, type Status,
 } from './ui';
 import '@fontsource-variable/inter';
 import './ui/tokens.css';
@@ -79,7 +79,27 @@ const savedOn=(value:string)=>new Date(value).toLocaleDateString(undefined,{mont
 // The drawer's one indicator per document. Highest priority wins.
 // The card stays below the top controls: the Share bar, the Page/Summary tabs and the My Pages button.
 function topControls() {
-  return Math.max(0,...[...document.querySelectorAll('.app-actions,.app-tabs,.wc-drawer-tab')].map(node=>node.getBoundingClientRect().bottom));
+  return Math.max(0,...[...document.querySelectorAll('.app-topbar,.app-actions,.app-tabs,.wc-drawer-tab')].map(node=>node.getBoundingClientRect().bottom));
+}
+// Android's share sheet opens /library?url=…&text=…&title=… (see manifest.webmanifest). Many apps put
+// the link in the text, sometimes after a title.
+function sharedLink(params:URLSearchParams) {
+  for (const value of [params.get('url'),params.get('text'),params.get('title')]) {
+    const match=value?.match(/https?:\/\/\S+/);
+    if (match) return match[0];
+  }
+  return null;
+}
+// Phones get one slim bar across the top instead of three floating groups. Keep in step with library.css.
+const phoneQuery='(max-width:640px), (max-height:500px)';
+function usePhone() {
+  const [phone,setPhone]=useState(()=>matchMedia(phoneQuery).matches);
+  useEffect(()=>{
+    const query=matchMedia(phoneQuery),change=()=>setPhone(query.matches);
+    query.addEventListener('change',change);
+    return ()=>query.removeEventListener('change',change);
+  },[]);
+  return phone;
 }
 function statusOf(entry:Entry,activity:Activity|undefined,saving:boolean):Status {
   if (saving) return 'saving';
@@ -118,6 +138,9 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   const [canvasSaving,setCanvasSaving]=useState(false);
   const [removeCanvasTarget,setRemoveCanvasTarget]=useState<CanvasEntry|null>(null);
   const [copied,setCopied]=useState(false);
+  const [pageMenu,setPageMenu]=useState(false);
+  const [drawerOpen,setDrawerOpen]=useState(false);
+  const phone=usePhone();
   const [icons,setIcons]=useState<Map<string,string|null>>(new Map());
   const [folders,setFolders]=useState<Folder[]>([]);
   const [openFolders,setOpenFolders]=useState<Set<string>>(storedOpenFolders);
@@ -222,6 +245,9 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       setFolders(saved);
       setCanvases(drawings);
       const query=new URLSearchParams(location.search);
+      // A link shared to the installed app from another app's share sheet is imported right away.
+      const shared=sharedLink(query);
+      if (shared) {address();void startImport(shared);return;}
       const canvas=drawings.find(item=>item.id===query.get('canvas'));
       if (canvas) {openCanvas(canvas.id);return;}
       const previous=query.get('document');
@@ -420,6 +446,18 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
     document.addEventListener('keydown',close,true);
     return ()=>{document.removeEventListener('pointerdown',close,true);document.removeEventListener('keydown',close,true);};
   },[menu]);
+  useEffect(()=>{
+    if (!pageMenu) return;
+    const close=(event:Event)=>{
+      if (event instanceof KeyboardEvent && event.key!=='Escape') return;
+      if (event instanceof PointerEvent && (event.target as Element|null)?.closest?.('.app-page-menu,.app-actions')) return;
+      setPageMenu(false);
+    };
+    document.addEventListener('pointerdown',close,true);
+    document.addEventListener('keydown',close,true);
+    return ()=>{document.removeEventListener('pointerdown',close,true);document.removeEventListener('keydown',close,true);};
+  },[pageMenu]);
+  useEffect(()=>{if (!phone) setPageMenu(false);},[phone]);
 
   const menuId=(menu?.entry ?? menu?.folder ?? menu?.canvas)?.id ?? null;
   function showMenu(target:{entry:Entry}|{folder:Folder},anchor:HTMLElement) {
@@ -599,19 +637,30 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
     {current && <ViewTabs label="View" className="app-tabs" value={view} onChange={showView} options={[
       {value:'page',label:'Page'},{value:'summary',label:'Summary',icon:<SparkleIcon size="sm"/>},
     ]}/>}
-    {store && page && current && view==='page' && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill topInset={topControls}/>}
+    {store && page && current && view==='page' && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill topInset={topControls} covered={phone && drawerOpen}/>}
+    {current && phone && <div className="app-topbar" aria-hidden="true"/>}
+    {current && (phone
+      ? <div className="app-actions app-actions-compact">
+        <IconButton label="Page actions" aria-haspopup="menu" aria-expanded={pageMenu} onClick={()=>setPageMenu(shown=>!shown)}>
+          <MoreIcon size="lg"/></IconButton>
+        {copied && <span className="app-copied wc-surface" role="status">Link copied</span>}
+      </div>
+      : <PillGroup label="Page actions" className="app-actions">
+        <PillLink href={current.source} icon={<ExternalIcon size="sm"/>}>Live page</PillLink>
+        <PillButton variant="filled" onClick={()=>void copy(shareLink(current.id))}>{copied?'Copied':'Share'}</PillButton>
+      </PillGroup>)}
+    {current && pageMenu && <Menu label="Page actions" className="app-menu app-page-menu">
+      <MenuItem icon={<LinkIcon/>} onClick={()=>{setPageMenu(false);void copy(shareLink(current.id));}}>Copy share link</MenuItem>
+      <MenuItem icon={<OpenIcon/>} onClick={()=>{setPageMenu(false);open_(current.source);}}>Open live page</MenuItem>
+    </Menu>}
     {openCanvasEntry && <PillGroup label="Canvas actions" className="app-canvas-actions">
       <span className="app-canvas-title" title={openCanvasEntry.title}>{openCanvasEntry.title}</span>
       <PillButton variant="filled" icon={<SparkleIcon size="sm"/>} onClick={()=>void copy(canvasLink(openCanvasEntry.id))}
         title="Copy this canvas's link, then paste it to Claude, ChatGPT or Gemini and ask for changes">{copied?'Copied':'Copy link for AI'}</PillButton>
     </PillGroup>}
-    {current && <PillGroup label="Page actions" className="app-actions">
-      <PillLink href={current.source} icon={<ExternalIcon size="sm"/>}>Live page</PillLink>
-      <PillButton variant="filled" onClick={()=>void copy(shareLink(current.id))}>{copied?'Copied':'Share'}</PillButton>
-    </PillGroup>}
     {status && <p className="app-toast wc-surface" role="alert">{status}
       <IconButton label="Dismiss" variant="quiet" size="sm" onClick={()=>setStatus('')}><CloseIcon size="sm"/></IconButton></p>}
-    <HoverDrawer label="My pages" button="My Pages" status={drawerStatus} onOpenChange={shown=>{if (shown) refreshActivity();}}
+    <HoverDrawer label="My pages" button="My Pages" status={drawerStatus} onOpenChange={shown=>{setDrawerOpen(shown);if (shown) refreshActivity();}}
       keepOpen={!!menu || importing || !!renaming || !!removeTarget || !!renamingFolder || !!creating || !!drag || !!removeCanvasTarget} footer={<>
       {importField}
       {canvasButton}

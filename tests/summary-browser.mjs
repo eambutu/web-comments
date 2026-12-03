@@ -156,6 +156,8 @@ async function verify() {
     // At phone width the tabs stay clear of My Pages and Share.
     await page.setViewportSize({width:390,height:760});
     await page.getByRole('heading',{name:'Key points'}).waitFor();
+    // The page actions fold into ⋯ once the app sees the phone width.
+    await page.locator('.app-actions-compact').waitFor();
     const boxes=await page.evaluate(()=>['.app-tabs','.wc-drawer-tab','.app-actions'].map(selector=>document.querySelector(selector)?.getBoundingClientRect().toJSON()));
     const [tab,drawer,actions]=boxes;
     assert.ok(tab.top>=Math.min(drawer.bottom,actions.bottom) || (tab.left>=drawer.right && tab.right<=actions.left),'tabs overlap the top controls');

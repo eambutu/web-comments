@@ -1,4 +1,5 @@
 .pdf-pages { display:grid; gap:1rem; padding:1rem; overflow-x:auto; }
+@media (max-width:640px) { .pdf-pages { gap:.5rem; padding:.5rem; } }
 .sheet { position:relative; background:var(--wc-surface); color:var(--wc-text); margin:auto; box-shadow:var(--wc-pdf-sheet-shadow); }
 .sheet canvas, .textLayer, .markers { position:absolute; inset:0; }
 .textLayer { overflow:clip; opacity:1; line-height:1; text-align:initial; text-size-adjust:none; transform-origin:0 0; forced-color-adjust:none; }
