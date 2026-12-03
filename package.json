@@ -20,7 +20,7 @@
     "test:oauth": "npm run build && node tests/oauth-local.mjs",
     "mcp:check": "node scripts/mcp-check.mjs",
     "test:summary": "npm run build && node tests/summary-browser.mjs",
-    "test:mobile": "npm run build && node tests/mobile-browser.mjs",
+    "test:mobile": "npm run build && node tests/mobile-browser.mjs && node tests/mobile-overflow-browser.mjs",
     "tour:mobile": "node scripts/mobile-tour.mjs",
     "test:canvases": "npm run build && node tests/canvases-browser.mjs"
   },
