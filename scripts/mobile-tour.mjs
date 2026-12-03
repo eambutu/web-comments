@@ -296,13 +296,14 @@ await flow('drawer',async({page,shot,tap,pause,openPage})=>{
   await tap(page.locator('.wc-drawer-tab'));
   await shot('drawer-open');
   const more=page.locator('.wc-doc-more').nth(1);
-  if (await more.isVisible()) {await tap(more);await shot('drawer-row-menu');await tap([360,700]);}
+  if (await more.isVisible()) {await tap(more);await shot('drawer-row-menu');await page.keyboard.press('Escape');await pause(300);}
   else {
     // Long press is how Android opens the row menu when ⋯ is hidden; iOS has no equivalent.
     await page.locator('.wc-doc-row').nth(1).dispatchEvent('contextmenu');await pause(500);await shot('drawer-row-menu-long-press');
     await page.keyboard.press('Escape');
   }
   if (!await page.locator('.wc-drawer-import').isVisible()) await tap(page.locator('.wc-drawer-tab'));
+  await page.locator('.wc-drawer-import').waitFor();
   await tap(page.locator('.wc-drawer-import'));
   await page.getByLabel('Link to import').pressSequentially('https://example.com/article',{delay:15});
   await shot('drawer-import-link');
