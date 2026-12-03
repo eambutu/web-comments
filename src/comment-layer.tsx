@@ -2,7 +2,7 @@ import React, { useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { htmlThreadRanges } from './html-document';
 import { inlineQuoteIndex } from './inline-anchors';
-import { cardPosition, readingColumn, translate, visibleLine } from './inline-geometry';
+import { cardPosition, frameOffset, readingColumn, translate, visibleLine } from './inline-geometry';
 import type { CardToPage, PageToCard } from './inline-protocol';
 import type { Capture, Thread } from './model';
 import { BubbleIcon, PillButton, SelectionBar, ThreadMarker } from './ui';
@@ -12,6 +12,8 @@ import components from './ui/ui.css?text';
 // A thread's passage on the page. Every box is in top-window coordinates.
 export type Target = {
   range?:Range;
+  // The passage's first and last line boxes and reading column, even when scrolled out of view.
+  place():{line:DOMRect;last:DOMRect;column:DOMRect}|null;
   line():DOMRect|null;last():DOMRect|null;column():DOMRect|null;reveal():void;hit(x:number,y:number):boolean;order:number;
 };
 // How the layer reads one kind of page: a saved HTML layout, a publisher's page, or a PDF.
@@ -35,11 +37,11 @@ const layerCss=`
 `;
 
 type Marker = {id:string;x:number;y:number;count:number;index:number};
-type View = {markers:Marker[];bar:{x:number;y:number}|null;threads:number;showPill:boolean;unavailable:boolean};
-type Active = {type:'draft';range:Range}|{type:'thread';id:string}|null;
+type View = {markers:Marker[];bar:{x:number;y:number}|null;threads:number;showPill:boolean;unavailable:boolean;listing:boolean};
+type Active = {type:'draft';range:Range}|{type:'thread';id:string}|{type:'list'}|null;
 
-function Controls({read,subscribe,onMarker,onComment,onCycle,onUnavailable}:{
-  read:()=>View;subscribe:(listener:()=>void)=>()=>void;onMarker:(id:string)=>void;onComment:()=>void;onCycle:()=>void;onUnavailable:()=>void;
+function Controls({read,subscribe,onMarker,onComment,onList,onUnavailable}:{
+  read:()=>View;subscribe:(listener:()=>void)=>()=>void;onMarker:(id:string)=>void;onComment:()=>void;onList:()=>void;onUnavailable:()=>void;
 }) {
   const view=useSyncExternalStore(subscribe,read);
   return <div className="layer">
@@ -50,8 +52,9 @@ function Controls({read,subscribe,onMarker,onComment,onCycle,onUnavailable}:{
     {view.unavailable
       ? <PillButton className="threads wc-threads-pill" variant="outline" onClick={onUnavailable}
         title="The comment card could not load on this page">Use Chrome side panel</PillButton>
-      : view.showPill && <PillButton className="threads wc-threads-pill" icon={<BubbleIcon/>} onClick={onCycle}
-        disabled={!view.threads} title={view.threads?'Go to the next thread':'Select text to comment'}>
+      : view.showPill && <PillButton className="threads wc-threads-pill" icon={<BubbleIcon/>} onClick={onList}
+        disabled={!view.threads} aria-expanded={view.threads?view.listing:undefined}
+        title={view.threads?(view.listing?'Hide comments':'Show all comments'):'Select text to comment'}>
         {view.threads ? `${view.threads} ${view.threads===1?'thread':'threads'}` : 'Select text to comment'}
       </PillButton>}
   </div>;
@@ -87,7 +90,9 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
   let targets=new Map<string,Target>(),selected:Range|null=null;
   let raf=0,reindex=0,cardHeight=120,dirty=false,unavailable=false;
   let returnFocus:Element|null=null;
-  let view:View={markers:[],bar:null,threads:0,showPill:alwaysShowPill,unavailable:false};
+  let view:View={markers:[],bar:null,threads:0,showPill:alwaysShowPill,unavailable:false,listing:false};
+  // An open card keeps its offset from its passage, so it scrolls with the page instead of following.
+  let pin:{offset:number;left:number;width:number;height:number;requested:number}|null=null;
   const listeners=new Set<()=>void>();
   function publish(next:View) {
     if (JSON.stringify(next)===JSON.stringify(view)) return;
@@ -102,11 +107,12 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
     if (!surface.hidden) return drawSoon();
     returnFocus=document.activeElement;
     surface.hidden=false;
+    pin=null;
     surface.focus({preventScroll:true});
     drawSoon();
   }
   function openThread(id:string) {
-    selected=null;dirty=false;
+    selected=null;dirty=false;pin=null;
     active={type:'thread',id};
     show({type:'thread',id});
     paint();
@@ -131,14 +137,20 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
     if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus({preventScroll:true});
     drawSoon();
   }
-  function cycle() {
+  function toggleList() {
+    if (active?.type==='list' && !surface.hidden) return close();
     const list=open();
     if (!list.length) return;
-    const current=active;
-    const at=current?.type==='thread'?list.findIndex(thread=>thread.id===current.id):-1;
-    const next=list[(at+1)%list.length];
-    targets.get(next.id)!.reveal();
-    openThread(next.id);
+    selected=null;dirty=false;
+    active={type:'list'};
+    show({type:'list',order:list.map(thread=>thread.id)});
+    paint();
+  }
+  function reveal(id:string) {
+    const target=targets.get(id);
+    if (!target) return;
+    target.reveal();
+    openThread(id);
   }
   function paint() {
     adapter.paint(threads.filter(thread=>!thread.resolved),targets,active?.type==='draft'?active.range:null);
@@ -178,21 +190,19 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
       if (y+24>innerHeight) return;
       markers.push({id:thread.id,x,y,count:counts[thread.id] ?? 1,index});
     });
-    publish({markers,bar,threads:list.length,showPill:alwaysShowPill || list.length>0,unavailable});
+    publish({markers,bar,threads:list.length,showPill:alwaysShowPill || list.length>0,unavailable,
+      listing:active?.type==='list' && !surface.hidden});
     if (!active || surface.hidden) return;
-    const target=active.type==='thread'?targets.get(active.id):null;
-    let anchor:{line:DOMRect;last:DOMRect;column:DOMRect}|null=null;
-    if (active.type==='draft') {
-      const view=adapter.doc.defaultView!;
-      const line=visibleLine(active.range),last=visibleLine(active.range,true);
-      const first=line && translate(line,view),end=last && translate(last,view);
-      const column=readingColumn(active.range),columnBox=column && translate(column,view);
-      if (first && end) anchor={line:first,last:end,column:columnBox ?? first};
-    } else if (target) {
-      const line=target.line(),last=target.last();
-      if (line && last) anchor={line,last,column:target.column() ?? line};
+    const anchor=active.type==='draft'?rangePlace(active.range,adapter.doc.defaultView!)
+      : active.type==='thread'?targets.get(active.id)?.place() ?? null : null;
+    let bounds=cardPosition(anchor,cardHeight,cardWidth);
+    if (anchor) {
+      // Placed once where it fits on screen, then fixed to the passage: scrolling away
+      // carries the card off screen with it. New content or a resize places it again.
+      if (!pin || pin.requested!==cardHeight)
+        pin={offset:bounds.top-anchor.line.top,left:bounds.left,width:bounds.width,height:bounds.height,requested:cardHeight};
+      bounds={left:pin.left,top:Math.round(anchor.line.top+pin.offset),width:pin.width,height:pin.height};
     }
-    const bounds=cardPosition(anchor,cardHeight,cardWidth);
     surface.style.left=bounds.left+'px';surface.style.top=bounds.top+'px';
     surface.style.width=bounds.width+'px';surface.style.height=bounds.height+'px';
   }
@@ -221,6 +231,7 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
         if (target && !target.line()) target.reveal();
         active={type:'thread',id:message.id};dirty=false;paint();drawSoon();break;
       }
+      case 'open': reveal(message.id);break;
       case 'height': cardHeight=Math.max(48,Math.ceil(message.pixels)+2);drawSoon();break;
       case 'dirty': dirty=message.value;break;
       case 'dismiss': close();break;
@@ -229,7 +240,7 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
 
   const root=createRoot(mount);
   root.render(<Controls read={()=>view} subscribe={listener=>{listeners.add(listener);return ()=>listeners.delete(listener);}}
-    onMarker={openThread} onComment={startDraft} onCycle={cycle} onUnavailable={()=>openPanel?.()}/>);
+    onMarker={openThread} onComment={startDraft} onList={toggleList} onUnavailable={()=>openPanel?.()}/>);
   (embedded?document.documentElement:document.body).append(host);
 
   const stopObserving=adapter.observe(changed);
@@ -237,7 +248,7 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
   for (const doc of docs) {
     const win=doc.defaultView!;
     doc.addEventListener('scroll',drawSoon,{capture:true,passive:true,signal});
-    win.addEventListener('resize',changed,{signal});
+    win.addEventListener('resize',()=>{pin=null;changed();},{signal});
     doc.addEventListener('keydown',event=>{
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       const target=event.composedPath()[0];
@@ -283,6 +294,18 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
   };
 }
 
+// A range's first and last line boxes and its reading column in top-window coordinates,
+// whether or not they are scrolled into view.
+function rangePlace(range:Range,view:Window) {
+  if (!range.startContainer.isConnected) return null;
+  const lines=Array.from(range.getClientRects()).filter(rect=>rect.width>0 && rect.height>0);
+  if (!lines.length) return null;
+  const {x,y}=frameOffset(view);
+  const shift=(rect:DOMRect)=>new DOMRect(rect.x+x,rect.y+y,rect.width,rect.height);
+  const column=readingColumn(range);
+  return {line:shift(lines[0]),last:shift(lines.at(-1)!),column:shift(column ?? lines[0])};
+}
+
 // A saved layout or publisher page: anchors are text ranges, highlights use the CSS Highlight API.
 // Reads token values without touching the page's own styles.
 export function tokenValues(names:string[]) {
@@ -323,6 +346,7 @@ export function htmlAdapter({root,capture,highlightName}:{
         result.set(id,{
           range,
           order:anchor.kind==='html'?anchor.start:0,
+          place:()=>rangePlace(range,view),
           line:()=>box(visibleLine(range)),
           last:()=>box(visibleLine(range,true)),
           column:()=>{const column=readingColumn(range);return column?translate(column,view):null;},
@@ -385,6 +409,10 @@ export function pdfAdapter({pages,viewer,highlightName}:{pages:HTMLElement;viewe
         const visible=(box:DOMRect|undefined)=>box && box.bottom>0 && box.top<view.innerHeight ? box : null;
         result.set(thread.id,{
           order:anchor.page*10+(sorted[0]?.y ?? 0),
+          place:()=>{
+            const all=boxes();
+            return all.length?{line:all[0],last:all.at(-1)!,column:sheet.getBoundingClientRect()}:null;
+          },
           line:()=>visible(boxes()[0]),
           last:()=>visible(boxes().at(-1)),
           column:()=>{

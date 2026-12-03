@@ -47,3 +47,4 @@ code { font:var(--wc-text-sm)/1.3 var(--wc-font-mono); color:var(--wc-text-subtl
   .gallery-status-row { grid-template-columns:minmax(0,1fr) 24px; }
   .gallery-status-row code { display:none; }
 }
+.gallery-thread-list { width:var(--wc-card-width); max-width:100%; }

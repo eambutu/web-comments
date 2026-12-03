@@ -7,12 +7,16 @@ export type PageToCard =
   | {type:'closed'}
   | {type:'draft';capture:Capture}
   | {type:'thread';id:string}
+  // The threads pill: every open thread, in the order they appear on the page.
+  | {type:'list';order:string[]}
   | {type:'missing';ids:string[]}
   | {type:'resolve'};
 
 export type CardToPage =
   | {type:'threads';threads:Thread[];counts:Record<string,number>}
   | {type:'focus';id:string}
+  // A thread chosen from the list: the page scrolls to it and opens its card.
+  | {type:'open';id:string}
   | {type:'dismiss'}
   | {type:'dirty';value:boolean}
   | {type:'height';pixels:number};
