@@ -129,3 +129,4 @@ html, body { margin:0; height:100%; background:var(--wc-surface); color:var(--wc
   .app-tabs { top:calc(var(--wc-space-6) + var(--wc-drawer-tab-height) + var(--wc-float-gap)); }
   .app-summary-column { padding-top:120px; }
 }
+.app-move-menu { overflow:auto; }

@@ -79,6 +79,7 @@ before(async () => {
   await client.exec(await readFile(new URL('../supabase/migrations/20261201060000_web_comments_ai_requests.sql',import.meta.url),'utf8'));
   await client.exec(await readFile(new URL('../supabase/migrations/20261201120000_web_comments_library_title.sql',import.meta.url),'utf8'));
   await client.exec(await readFile(new URL('../supabase/migrations/20261203131007_web_comments_summaries.sql',import.meta.url),'utf8'));
+  await client.exec(await readFile(new URL('../supabase/migrations/20261203140000_web_comments_folders.sql',import.meta.url),'utf8'));
   await client.query('insert into auth.users(id) values($1),($2)',[owner,other]);
 });
 after(async () => { await client.close(); });
@@ -193,6 +194,44 @@ test('a person can rename their own library entry, and a fresh copy keeps the na
     const fresh='Entry to rename, updated';
     await db.query(save,[source,digest(fresh),fresh,'<p>'+fresh+'</p>']);
     assert.equal((await db.query('select title from wc_library where page_id=$1',[page.page_id])).rows[0].title,'My shade notes');
+  } finally {
+    await client.exec("reset role; select set_config('test.jwt','{}',false)");
+  }
+});
+
+test('a person groups their documents into folders, and removing a folder keeps its contents',async () => {
+  const save="select wc_save_import($1,'Foldered','html',$2,$2,true,'',$3,null,null,$4) as page";
+  const folder='insert into wc_folders(owner,name,parent_id) values(auth.uid(),$1,$2) returning id';
+  const move='update wc_library set folder_id=$2 where page_id=$1 returning folder_id';
+  await client.exec('set role authenticated');
+  try {
+    await account(owner);
+    const body='Document in a folder';
+    const {rows:[{page}]}=await db.query(save,['https://example.com/foldered',digest(body),body,'<p>'+body+'</p>']);
+    const {rows:[outer]}=await db.query(folder,['Reading',null]);
+    const {rows:[inner]}=await db.query(folder,['Papers',outer.id]);
+    await assert.rejects(db.query(folder,['  padded ',null]));
+    await assert.rejects(db.query('update wc_folders set parent_id=$2 where id=$1',[outer.id,inner.id]),/inside itself/);
+    assert.equal((await db.query(move,[page.page_id,inner.id])).rows[0].folder_id,inner.id);
+
+    await client.query("select set_config('test.jwt',$1,false)",['{"client_id":"test"}']);
+    await assert.rejects(db.query(folder,['From an agent',null]),/row-level security/);
+    assert.equal((await db.query(move,[page.page_id,null])).rowCount,0);
+    await client.exec("select set_config('test.jwt','{}',false)");
+
+    await account(other);
+    assert.equal((await db.query('select * from wc_folders')).rowCount,0);
+    const {rows:[theirs]}=await db.query(folder,['Theirs',null]);
+    await assert.rejects(db.query(folder,['Nested in mine',outer.id]),/foreign key/);
+    await assert.rejects(db.query('select wc_remove_folder($1)',[outer.id]),/Folder not found/);
+    await account(owner);
+    await assert.rejects(db.query(move,[page.page_id,theirs.id]),/foreign key/);
+
+    await db.query('select wc_remove_folder($1)',[outer.id]);
+    assert.equal((await db.query('select parent_id from wc_folders where id=$1',[inner.id])).rows[0].parent_id,null);
+    await db.query('select wc_remove_folder($1)',[inner.id]);
+    assert.equal((await db.query('select folder_id from wc_library where page_id=$1',[page.page_id])).rows[0].folder_id,null);
+    assert.equal((await db.query('select * from wc_folders')).rowCount,0);
   } finally {
     await client.exec("reset role; select set_config('test.jwt','{}',false)");
   }
