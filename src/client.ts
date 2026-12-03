@@ -12,6 +12,8 @@ export type Config = {
   origin:string;
   mcpEnabled?:boolean;
   mcpClientIds?:string[]|null;
+  // Set on the hosted site once the tldraw license key is configured. Development works without one.
+  tldrawLicenseKey?:string;
 };
 export async function loadConfig(address:string):Promise<Config> {
   const origin = new URL(address).origin;

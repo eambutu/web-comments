@@ -59,6 +59,9 @@
   --wc-danger-surface: #fdeceb;
   --wc-pdf: #a3261d;
   --wc-pdf-surface: #fdeceb;
+  /* Canvas file type in the drawer. */
+  --wc-canvas: #5b5bd6;
+  --wc-canvas-surface: #eeeefc;
 
   /* Assistant marks, used only by Avatar through the agent registry */
   --wc-agent-claude: #d97757;
