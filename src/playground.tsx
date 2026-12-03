@@ -7,7 +7,7 @@ import { sampleComments } from './sample-comments';
 import {
   Avatar, CheckCircleIcon, DocumentRow, ExternalIcon, GhostReply, HoverDrawer, IconButton, InlineInput, LinkIcon, Menu, MenuDivider,
   MenuItem, MoreIcon, OpenIcon, PencilIcon, PillButton, PillGroup, PillLink, PlusIcon, RefreshIcon, SelectionBar, StatusIndicator,
-  SparkleIcon, ThreadCard, ThreadMarker, TrashIcon, CloseIcon, ArrowUpIcon, BubbleIcon, type CardMessage, type Status,
+  SparkleIcon, ThreadCard, ThreadList, ThreadMarker, TrashIcon, CloseIcon, ArrowUpIcon, BubbleIcon, type CardMessage, type Status,
 } from './ui';
 import '@fontsource-variable/inter';
 import './ui/tokens.css';
@@ -109,6 +109,13 @@ function Gallery() {
     <Specimen name="InlineInput" id="gallery-inputs"><Inputs/></Specimen>
     <Specimen name="Menu, MenuItem" id="gallery-menu"><DocumentMenu/></Specimen>
     <Specimen name="ThreadCard" id="gallery-cards"><Cards/></Specimen>
+    <Specimen name="ThreadList" id="gallery-thread-list"><div className="gallery-thread-list"><ThreadList onOpen={()=>{}} items={[
+      {id:'a',quote:'Tree canopies cool sidewalks through shade and evaporation.',name:'You',
+        body:'How much cooler is a shaded sidewalk at midday, compared with one in full sun?',replies:2,time:'4m',unreadAgent:'Claude'},
+      {id:'b',quote:'Leaves intercept sunlight and release water vapor.',name:'You',body:'Does this depend on the species?',replies:1,time:'1h'},
+      {id:'c',quote:'Compare the places where people wait, such as bus stops and crossings, with stretches where they keep moving.',
+        name:'You',body:'Try the crossing on Elm Street.',replies:0,time:'Nov 28'},
+    ]}/></div></Specimen>
     <Specimen name="HoverDrawer" id="gallery-drawer"><Drawer/></Specimen>
   </section>;
 }

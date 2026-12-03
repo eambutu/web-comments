@@ -58,6 +58,10 @@ const host=(url:string)=>{try {return new URL(url).hostname.replace(/^www\./,'')
 const savedOn=(value:string)=>new Date(value).toLocaleDateString(undefined,{month:'short',day:'numeric'});
 
 // The drawer's one indicator per document. Highest priority wins.
+// The card stays below the top controls: the Share bar, the Page/Summary tabs and the My Pages button.
+function topControls() {
+  return Math.max(0,...[...document.querySelectorAll('.app-actions,.app-tabs,.wc-drawer-tab')].map(node=>node.getBoundingClientRect().bottom));
+}
 function statusOf(entry:Entry,activity:Activity|undefined,saving:boolean):Status {
   if (saving) return 'saving';
   if (entry.complete===false) return 'incomplete';
@@ -306,11 +310,11 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
         </section>}
     </main>
     {current && view==='summary' && <SummaryView key={current.id} db={db} owner={owner} page={current.id} title={current.title}
-      source={open!.snapshot.source} shareLink={shareLink(current.id)} comments={comments} onCopy={text=>void copy(text)} onError={setStatus}/>}
+      source={open!.snapshot.source} shareLink={shareLink(current.id)} comments={comments} onCopy={text=>void copy(text)} onError={setStatus} topInset={topControls}/>}
     {current && <ViewTabs label="View" className="app-tabs" value={view} onChange={showView} options={[
       {value:'page',label:'Page'},{value:'summary',label:'Summary',icon:<SparkleIcon size="sm"/>},
     ]}/>}
-    {store && page && current && view==='page' && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill/>}
+    {store && page && current && view==='page' && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill topInset={topControls}/>}
     {current && <PillGroup label="Page actions" className="app-actions">
       <PillLink href={current.source} icon={<ExternalIcon size="sm"/>}>Live page</PillLink>
       <PillButton variant="filled" onClick={()=>void copy(shareLink(current.id))}>{copied?'Copied':'Share'}</PillButton>

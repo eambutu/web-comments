@@ -17,9 +17,9 @@ const summaryHighlight='web-comments-summary';
 
 // The Summary tab: what the assistant wrote first when the page link was shared with it,
 // with the same select-and-comment threads as the page. The prompt editor stays folded away.
-export function SummaryView({db,owner,page,title,source,shareLink,comments,onCopy,onError}:{
+export function SummaryView({db,owner,page,title,source,shareLink,comments,onCopy,onError,topInset}:{
   db:SupabaseClient;owner:string;page:string;title:string;source:string;shareLink:string;comments:CommentStore;
-  onCopy:(text:string)=>void;onError:(message:string)=>void;
+  onCopy:(text:string)=>void;onError:(message:string)=>void;topInset?:()=>number;
 }) {
   const [state,setState]=useState<SummaryState|null>(null);
   const [editing,setEditing]=useState(false);
@@ -73,7 +73,7 @@ export function SummaryView({db,owner,page,title,source,shareLink,comments,onCop
           <time dateTime={current.created_at} title={new Date(current.created_at).toLocaleString()}>{shortTime(current.created_at)}</time>
           {current.chat_url && <a href={current.chat_url} target="_blank" rel="noopener noreferrer">Open chat<ExternalIcon size="sm"/></a>}
         </div>
-        <SummaryBody key={current.id} body={current.body} source={source} title={title} store={store!}/>
+        <SummaryBody key={current.id} body={current.body} source={source} title={title} store={store!} topInset={topInset}/>
         <footer className="app-summary-footer">
           {state.requested
             ? <p className="app-summary-note">New summary requested. Share the link with your AI assistant to write it.
@@ -89,7 +89,7 @@ export function SummaryView({db,owner,page,title,source,shareLink,comments,onCop
 }
 
 // The summary text, with highlights and threads like the saved page.
-function SummaryBody({body,source,title,store}:{body:string;source:string;title:string;store:CommentStore}) {
+function SummaryBody({body,source,title,store,topInset}:{body:string;source:string;title:string;store:CommentStore;topInset?:()=>number}) {
   const [root,setRoot]=useState<HTMLDivElement|null>(null);
   const ref=useCallback((node:HTMLDivElement|null)=>setRoot(node),[]);
   const adapter=useCallback(()=>{
@@ -106,7 +106,7 @@ function SummaryBody({body,source,title,store}:{body:string;source:string;title:
         a:({href,children})=><a href={href} target="_blank" rel="noreferrer">{children}</a>,
       }}>{body}</Markdown>
     </div>
-    {root && <PageComments adapter={adapter} store={store} source={source} prepare={prepare} alwaysShowPill/>}
+    {root && <PageComments adapter={adapter} store={store} source={source} prepare={prepare} alwaysShowPill topInset={topInset}/>}
   </>;
 }
 
