@@ -72,7 +72,6 @@ function statusOf(entry:Entry,activity:Activity|undefined,saving:boolean):Status
   if (saving) return 'saving';
   if (entry.complete===false) return 'incomplete';
   if (activity?.unseenReply) return 'reply';
-  if (activity?.waiting) return 'waiting';
   if (activity?.responding) return 'responding';
   return 'none';
 }

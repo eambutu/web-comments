@@ -128,7 +128,7 @@ const swatchGroups:[string,string[]][]=[
   ['Text',['--wc-text','--wc-text-body','--wc-text-secondary','--wc-text-muted']],
   ['Surfaces',['--wc-surface','--wc-hover','--wc-current','--wc-border']],
   ['Accent and ink',['--wc-accent','--wc-ink']],
-  ['Status',['--wc-status-incomplete','--wc-status-saving','--wc-status-reply','--wc-status-waiting','--wc-status-responding']],
+  ['Status',['--wc-status-incomplete','--wc-status-saving','--wc-status-reply']],
   ['Agents',['--wc-agent-claude','--wc-agent-chatgpt','--wc-agent-gemini']],
   ['Highlights',['--wc-highlight','--wc-highlight-line','--wc-highlight-draft']],
 ];
@@ -143,7 +143,6 @@ const statuses:[Status,string,'html'|'pdf',string][]=[
   ['incomplete','Reward Hacking in Reinforcement Learning','html','lilianweng.github.io'],
   ['saving','Saving example.org/article…','html','example.org'],
   ['reply','A field guide to urban shade','html','web-comments.onrender.com'],
-  ['waiting','A field guide to urban shade','html','web-comments.onrender.com'],
   ['responding','A field guide to urban shade','html','web-comments.onrender.com'],
   ['none','Attention Is All You Need','pdf','arxiv.org'],
 ];
@@ -158,7 +157,7 @@ function StatusRows() {
     <span/><code>current</code>
   </div>
   <div className="gallery-status-row">
-    <div className="gallery-doc"><DocumentRow title="Menu open" kind="html" host="example.org" status="waiting" menuOpen onOpen={()=>{}} onMenu={()=>{}}/></div>
+    <div className="gallery-doc"><DocumentRow title="Menu open" kind="html" host="example.org" status="none" menuOpen onOpen={()=>{}} onMenu={()=>{}}/></div>
     <span/><code>menu open</code>
   </div>
   </div>;

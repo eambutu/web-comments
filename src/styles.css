@@ -21,7 +21,7 @@ h2 { font-size:1.02rem; line-height:1.35; overflow-wrap:anywhere; }
 .section-title { justify-content:space-between; margin-top:.3rem; }
 .card,.status { border:1px solid var(--wc-border); padding:.8rem; border-radius:10px; background:var(--wc-surface); min-width:0; overflow-wrap:anywhere; }
 .status { border-left:3px solid var(--wc-accent); }
-.warning { color:var(--wc-status-responding); }
+.warning { color:var(--wc-warning); }
 label { display:grid; gap:.23rem; font-weight:600; }
 input,textarea,button { font:inherit; }
 input,textarea { padding:.5rem; border:1px solid var(--wc-border-strong); border-radius:6px; width:100%; font-weight:400; }
