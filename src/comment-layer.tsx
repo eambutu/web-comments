@@ -39,7 +39,7 @@ const layerCss=`
 `;
 
 type Marker = {id:string;x:number;y:number;count:number;index:number};
-type View = {markers:Marker[];bar:{x:number;y:number}|null;threads:number;showPill:boolean;unavailable:boolean;listing:boolean};
+type View = {markers:Marker[];bar:{x:number;y:number;docked?:boolean}|null;threads:number;showPill:boolean;unavailable:boolean;listing:boolean};
 type Active = {type:'draft';range:Range}|{type:'thread';id:string}|{type:'list'}|null;
 
 function Controls({read,subscribe,onMarker,onComment,onList,onUnavailable}:{
@@ -50,7 +50,9 @@ function Controls({read,subscribe,onMarker,onComment,onList,onUnavailable}:{
     {view.markers.map(marker=><ThreadMarker key={marker.id} count={marker.count}
       label={`Open comment ${marker.index+1}, ${marker.count} ${marker.count===1?'message':'messages'}`}
       style={{left:marker.x,top:marker.y}} onOpen={()=>onMarker(marker.id)}/>)}
-    {view.bar && <SelectionBar onComment={onComment} style={{left:view.bar.x,top:view.bar.y}}/>}
+    {view.bar && (view.bar.docked
+      ? <SelectionBar docked onComment={onComment} style={{left:'50%',bottom:view.bar.y,transform:'translateX(-50%)'}}/>
+      : <SelectionBar onComment={onComment} style={{left:view.bar.x,top:view.bar.y}}/>)}
     {view.unavailable
       ? <PillButton className="threads wc-threads-pill" variant="outline" onClick={onUnavailable}
         title="The comment card could not load on this page">Use Chrome side panel</PillButton>
@@ -176,10 +178,13 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
   function draw() {
     raf=0;
     const width=document.documentElement.clientWidth;
+    const narrow=width<=phoneWidth;
     let bar:View['bar']=null;
     if (selected && active?.type!=='draft' && !unavailable) {
       const line=visibleLine(selected,true),box=line && translate(line,adapter.doc.defaultView!);
-      if (box) bar={x:Math.round(Math.max(4,Math.min(box.right-96,width-110))),y:Math.round(Math.min(box.bottom+8,innerHeight-44))};
+      // A phone draws its own Copy menu at the selection, so the bar docks at the bottom of the screen.
+      if (box && touch()) bar={x:0,y:Math.round(innerHeight-keyboardTop()+20),docked:true};
+      else if (box) bar={x:Math.round(Math.max(4,Math.min(box.right-96,width-110))),y:Math.round(Math.min(box.bottom+8,innerHeight-44))};
     }
     const markers:Marker[]=[];
     const list=open();
@@ -188,13 +193,16 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
       const target=targets.get(thread.id)!,line=target.line();
       if (!line) return;
       const column=target.column() ?? line;
+      // Without a margin beside the text, a count would cover words. The highlight itself opens the thread.
+      if (narrow && column.right+52>width) return;
       const x=Math.round(Math.max(4,Math.min((column.right+52<=width?column.right:line.right)+8,width-52)));
       let y=Math.round(Math.max(2,line.top));
       for (const other of markers) if (Math.abs(other.x-x)<44 && Math.abs(other.y-y)<26) y=other.y+26;
       if (y+24>innerHeight) return;
       markers.push({id:thread.id,x,y,count:counts[thread.id] ?? 1,index});
     });
-    publish({markers,bar,threads:list.length,showPill:alwaysShowPill || list.length>0,unavailable,
+    const sheetOpen=narrow && !!active && !surface.hidden;
+    publish({markers,bar,threads:list.length,showPill:(alwaysShowPill || list.length>0) && !bar?.docked && !sheetOpen,unavailable,
       listing:active?.type==='list' && !surface.hidden});
     if (!active || surface.hidden) return;
     const anchor=active.type==='draft'?rangePlace(active.range,adapter.doc.defaultView!)
@@ -202,6 +210,8 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
     // The card stays between the top controls and the threads pill, with room to breathe.
     const pill=shadow.querySelector('.wc-threads-pill')?.getBoundingClientRect();
     const band={top:Math.max(8,(topInset?.() ?? 0)+12),bottom:pill?.height?pill.top-12:innerHeight-8};
+    if (narrow) return drawSheet(anchor,band.top);
+    surface.classList.remove('wc-card-sheet');
     let bounds=cardPosition(anchor,cardHeight,cardWidth,band);
     if (anchor) {
       // Placed once where it fits on screen, then fixed to the passage: scrolling away
@@ -215,6 +225,28 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
     // A pinned card scrolling out of the band is cut off at its edges instead of covering the controls.
     const above=Math.max(0,band.top-bounds.top),below=Math.max(0,bounds.top+bounds.height-band.bottom);
     surface.style.clipPath=above || below ? `inset(${Math.min(above,bounds.height)}px -24px ${Math.min(below,bounds.height)}px -24px)` : '';
+  }
+  // On a phone the card is a sheet docked to the bottom of the screen, above the keyboard when it is open.
+  // When it first opens, the page scrolls so the passage sits just above the sheet.
+  function drawSheet(anchor:ReturnType<typeof rangePlace>,top:number) {
+    const gap=8,bottom=keyboardTop()-gap;
+    const height=Math.max(96,Math.min(cardHeight,Math.round((bottom-top)*sheetShare)));
+    surface.classList.add('wc-card-sheet');
+    surface.style.left=gap+'px';surface.style.width=(document.documentElement.clientWidth-2*gap)+'px';
+    surface.style.top=(bottom-height)+'px';surface.style.height=height+'px';surface.style.clipPath='';
+    if (anchor && !pin) {
+      pin={offset:0,left:gap,width:0,height,key:'sheet'};
+      const room=bottom-height-gap-top,want=Math.min(anchor.last.bottom-anchor.line.top,room);
+      const goal=top+Math.max(gap,(room-want)/2);
+      const shift=Math.round(anchor.line.top-goal);
+      if (Math.abs(shift)>4) scrollPage(shift);
+    }
+  }
+  // Scrolls whatever holds the passage: the saved layout's frame, or the window.
+  function scrollPage(pixels:number) {
+    const range=active?.type==='draft'?active.range:active?.type==='thread'?targets.get(active.id)?.range:undefined;
+    const scroller=range && scrollerOf(range.startContainer);
+    if (scroller) scroller.scrollBy({top:pixels,behavior:'smooth'});
   }
   function drawSoon() { if (!raf && !signal.aborted) raf=requestAnimationFrame(draw); }
   function index() {
@@ -259,6 +291,9 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
     const win=doc.defaultView!;
     doc.addEventListener('scroll',drawSoon,{capture:true,passive:true,signal});
     win.addEventListener('resize',()=>{pin=null;changed();},{signal});
+    // The on-screen keyboard shrinks the visual viewport without resizing the window.
+    win.visualViewport?.addEventListener('resize',drawSoon,{signal});
+    win.visualViewport?.addEventListener('scroll',drawSoon,{signal});
     doc.addEventListener('keydown',event=>{
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       const target=event.composedPath()[0];
@@ -302,6 +337,25 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
       queueMicrotask(()=>root.unmount());
     },
   };
+}
+
+// Below this width the card becomes a bottom sheet and counts beside passages are hidden. Matches library.css.
+const phoneWidth=640;
+// The sheet takes at most this share of the space between the top controls and the keyboard.
+const sheetShare=.62;
+const touch=()=>matchMedia('(pointer:coarse)').matches;
+// The top of the on-screen keyboard, or the bottom of the window when it is closed.
+function keyboardTop() {
+  const viewport=window.visualViewport;
+  return viewport ? Math.min(innerHeight,viewport.offsetTop+viewport.height) : innerHeight;
+}
+// The nearest element that scrolls a passage: a pane, the saved layout's frame, or the window.
+function scrollerOf(node:Node):Element|null {
+  const doc=node.ownerDocument!,view=doc.defaultView!;
+  for (let element=node.nodeType===Node.ELEMENT_NODE?node as Element:node.parentElement;element && element!==doc.documentElement;element=element.parentElement) {
+    if (/(auto|scroll)/.test(view.getComputedStyle(element).overflowY) && element.scrollHeight>element.clientHeight+1) return element;
+  }
+  return doc.scrollingElement;
 }
 
 // A range's first and last line boxes and its reading column in top-window coordinates,

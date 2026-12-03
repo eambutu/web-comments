@@ -170,6 +170,17 @@
 .wc-doc-row:hover .wc-doc-more, .wc-doc-row:focus-within .wc-doc-more, .wc-doc-row[data-menu-open] .wc-doc-more { display:grid; }
 .wc-doc-row:hover .wc-doc-status, .wc-doc-row:focus-within .wc-doc-status, .wc-doc-row[data-menu-open] .wc-doc-status { display:none; }
 .wc-doc-row[data-menu-open] .wc-doc-more { background:var(--wc-pressed); }
+/* Touch screens have no hover: ⋯ stays visible beside the status, and rows are finger-sized. */
+@media (hover:none) {
+  .wc-drawer { --wc-row:var(--wc-touch-target); }
+  .wc-doc-more, .wc-doc-row:hover .wc-doc-more { display:grid; width:var(--wc-touch-target); height:var(--wc-touch-target); }
+  .wc-doc-row:hover .wc-doc-status:not(:empty), .wc-doc-row:focus-within .wc-doc-status:not(:empty),
+  .wc-doc-row[data-menu-open] .wc-doc-status:not(:empty) { display:grid; }
+  .wc-doc-row:hover { background:transparent; }
+  .wc-doc-row-current:hover { background:var(--wc-current); }
+  .wc-drawer-import { height:var(--wc-touch-target); }
+  .wc-menu-item { min-height:var(--wc-touch-target); }
+}
 
 /* On the page */
 .wc-selection-bar { position:absolute; display:flex; align-items:center; gap:var(--wc-space-1); padding:3px; background:var(--wc-ink);
@@ -179,6 +190,10 @@
 .wc-selection-bar button:hover { background:var(--wc-ink-hover); }
 .wc-selection-bar kbd { font:var(--wc-weight-medium) 10.5px/1 var(--wc-font); color:var(--wc-on-ink-muted); background:var(--wc-ink-hover);
   border-radius:4px; padding:2px var(--wc-space-2); }
+/* On touch screens the bar docks at the bottom, clear of the phone's own Copy menu over the selection. */
+.wc-selection-bar-docked { padding:var(--wc-space-2); border-radius:var(--wc-radius-pill); }
+.wc-selection-bar-docked button { height:var(--wc-touch-target); padding:0 var(--wc-space-10); border-radius:var(--wc-radius-pill); font-size:var(--wc-text-base); }
+@media (pointer:coarse) { .wc-selection-bar kbd { display:none; } }
 .wc-marker { position:absolute; display:flex; align-items:center; gap:var(--wc-space-2); padding:var(--wc-space-2) 7px; border:1px solid var(--wc-border);
   border-radius:var(--wc-radius-pill); background:var(--wc-surface); color:var(--wc-text); font:var(--wc-weight-semibold) var(--wc-text-xs)/1 var(--wc-font);
   box-shadow:var(--wc-shadow-marker); cursor:pointer; pointer-events:auto; white-space:nowrap; }

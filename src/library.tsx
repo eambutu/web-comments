@@ -15,7 +15,7 @@ import { PageComments } from './page-comments';
 import { SummaryView } from './summary-view';
 import {
   DocumentRow, ExternalIcon, HoverDrawer, InlineInput, LinkIcon, Menu, MenuDivider, MenuItem, OpenIcon, PencilIcon, PillButton,
-  PillGroup, PillLink, PlusIcon, RefreshIcon, TrashIcon, CloseIcon, IconButton, SparkleIcon, ViewTabs, type Status,
+  PillGroup, PillLink, PlusIcon, RefreshIcon, TrashIcon, CloseIcon, IconButton, MoreIcon, SparkleIcon, ViewTabs, type Status,
 } from './ui';
 import '@fontsource-variable/inter';
 import './ui/tokens.css';
@@ -60,7 +60,18 @@ const savedOn=(value:string)=>new Date(value).toLocaleDateString(undefined,{mont
 // The drawer's one indicator per document. Highest priority wins.
 // The card stays below the top controls: the Share bar, the Page/Summary tabs and the My Pages button.
 function topControls() {
-  return Math.max(0,...[...document.querySelectorAll('.app-actions,.app-tabs,.wc-drawer-tab')].map(node=>node.getBoundingClientRect().bottom));
+  return Math.max(0,...[...document.querySelectorAll('.app-topbar,.app-actions,.app-tabs,.wc-drawer-tab')].map(node=>node.getBoundingClientRect().bottom));
+}
+// Phones get one slim bar across the top instead of three floating groups. Keep in step with library.css.
+const phoneQuery='(max-width:640px)';
+function usePhone() {
+  const [phone,setPhone]=useState(()=>matchMedia(phoneQuery).matches);
+  useEffect(()=>{
+    const query=matchMedia(phoneQuery),change=()=>setPhone(query.matches);
+    query.addEventListener('change',change);
+    return ()=>query.removeEventListener('change',change);
+  },[]);
+  return phone;
 }
 function statusOf(entry:Entry,activity:Activity|undefined,saving:boolean):Status {
   if (saving) return 'saving';
@@ -95,6 +106,8 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
   const [importError,setImportError]=useState('');
   const [removeTarget,setRemoveTarget]=useState<Entry|null>(null);
   const [copied,setCopied]=useState(false);
+  const [pageMenu,setPageMenu]=useState(false);
+  const phone=usePhone();
   const [icons,setIcons]=useState<Map<string,string|null>>(new Map());
   // The saved page, or the summary an assistant wrote for it.
   const [view,setView]=useState<'page'|'summary'>(()=>new URLSearchParams(location.search).get('view')==='summary'?'summary':'page');
@@ -255,6 +268,18 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
     document.addEventListener('keydown',close,true);
     return ()=>{document.removeEventListener('pointerdown',close,true);document.removeEventListener('keydown',close,true);};
   },[menu]);
+  useEffect(()=>{
+    if (!pageMenu) return;
+    const close=(event:Event)=>{
+      if (event instanceof KeyboardEvent && event.key!=='Escape') return;
+      if (event instanceof PointerEvent && (event.target as Element|null)?.closest?.('.app-page-menu,.app-actions')) return;
+      setPageMenu(false);
+    };
+    document.addEventListener('pointerdown',close,true);
+    document.addEventListener('keydown',close,true);
+    return ()=>{document.removeEventListener('pointerdown',close,true);document.removeEventListener('keydown',close,true);};
+  },[pageMenu]);
+  useEffect(()=>{if (!phone) setPageMenu(false);},[phone]);
 
   function showMenu(entry:Entry,anchor:HTMLElement) {
     if (menu?.entry.id===entry.id) {setMenu(null);return;}
@@ -315,10 +340,21 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
       {value:'page',label:'Page'},{value:'summary',label:'Summary',icon:<SparkleIcon size="sm"/>},
     ]}/>}
     {store && page && current && view==='page' && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill topInset={topControls}/>}
-    {current && <PillGroup label="Page actions" className="app-actions">
-      <PillLink href={current.source} icon={<ExternalIcon size="sm"/>}>Live page</PillLink>
-      <PillButton variant="filled" onClick={()=>void copy(shareLink(current.id))}>{copied?'Copied':'Share'}</PillButton>
-    </PillGroup>}
+    {current && phone && <div className="app-topbar" aria-hidden="true"/>}
+    {current && (phone
+      ? <div className="app-actions app-actions-compact">
+        {copied ? <span className="app-copied" role="status">Copied</span>
+          : <IconButton label="Page actions" aria-haspopup="menu" aria-expanded={pageMenu} onClick={()=>setPageMenu(shown=>!shown)}>
+            <MoreIcon size="lg"/></IconButton>}
+      </div>
+      : <PillGroup label="Page actions" className="app-actions">
+        <PillLink href={current.source} icon={<ExternalIcon size="sm"/>}>Live page</PillLink>
+        <PillButton variant="filled" onClick={()=>void copy(shareLink(current.id))}>{copied?'Copied':'Share'}</PillButton>
+      </PillGroup>)}
+    {current && pageMenu && <Menu label="Page actions" className="app-menu app-page-menu">
+      <MenuItem icon={<LinkIcon/>} onClick={()=>{setPageMenu(false);void copy(shareLink(current.id));}}>Copy share link</MenuItem>
+      <MenuItem icon={<OpenIcon/>} onClick={()=>{setPageMenu(false);open_(current.source);}}>Open live page</MenuItem>
+    </Menu>}
     {status && <p className="app-toast wc-surface" role="alert">{status}
       <IconButton label="Dismiss" variant="quiet" size="sm" onClick={()=>setStatus('')}><CloseIcon size="sm"/></IconButton></p>}
     <HoverDrawer label="My pages" button="My Pages" status={drawerStatus} onOpenChange={shown=>{if (shown) refreshActivity();}} keepOpen={!!menu || importing || !!renaming || !!removeTarget} footer={<>

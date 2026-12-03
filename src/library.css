@@ -125,7 +125,29 @@ html, body { margin:0; height:100%; background:var(--wc-surface); color:var(--wc
 .app-summary-editor textarea:focus { outline:0; border-color:var(--wc-accent); box-shadow:0 0 0 3px var(--wc-accent-ring); }
 .app-summary-editor-actions { display:flex; align-items:center; justify-content:flex-end; gap:var(--wc-space-4); }
 .app-summary-editor-actions .app-summary-link { margin-right:auto; margin-left:0; }
+/* Phones: one slim bar across the top with My Pages, the view tabs and a ⋯ menu for Live page and Share.
+   The page and the summary start below it, so nothing covers the top of the article. Keep the width in step with
+   phoneQuery in library.tsx. */
+.app-topbar { display:none; }
+.app-actions-compact { display:flex; align-items:center; }
+.app-actions-compact .wc-icon-button { width:var(--wc-drawer-tab-height); height:var(--wc-drawer-tab-height); border:1px solid var(--wc-border);
+  border-radius:var(--wc-radius-panel); background:var(--wc-surface); color:var(--wc-text-control); }
+.app-copied { display:inline-flex; align-items:center; height:var(--wc-drawer-tab-height); padding:0 var(--wc-space-6); border-radius:var(--wc-radius-panel);
+  background:var(--wc-hover); color:var(--wc-text); font:var(--wc-weight-medium) var(--wc-text-md)/1 var(--wc-font); }
+.app-page-menu { right:var(--wc-float-gap); top:calc(var(--wc-topbar-height) + var(--wc-space-2)); }
 @media (max-width:640px) {
-  .app-tabs { top:calc(var(--wc-space-6) + var(--wc-drawer-tab-height) + var(--wc-float-gap)); }
-  .app-summary-column { padding-top:120px; }
+  .app-topbar { display:block; box-sizing:border-box; position:fixed; top:0; left:0; right:0; height:var(--wc-topbar-height); z-index:var(--wc-z-topbar);
+    background:var(--wc-surface); border-bottom:1px solid var(--wc-divider); }
+  .app-page, .app-summary { top:var(--wc-topbar-height); }
+  .app .wc-drawer-tab { top:calc((var(--wc-topbar-height) - var(--wc-drawer-tab-height)) / 2); left:var(--wc-float-gap); box-shadow:none; }
+  .app-actions { top:calc((var(--wc-topbar-height) - var(--wc-drawer-tab-height)) / 2); right:var(--wc-float-gap); }
+  /* The tabs sit beside the ⋯ button, so they never run into My Pages on narrow phones. */
+  .app-tabs { top:calc((var(--wc-topbar-height) - var(--wc-drawer-tab-height)) / 2); left:auto;
+    right:calc(var(--wc-float-gap) + var(--wc-drawer-tab-height) + var(--wc-space-3)); transform:none; box-shadow:none; }
+  .app-tabs .wc-tab { padding:var(--wc-space-3) var(--wc-space-5); }
+  .app-summary-column { padding-top:var(--wc-space-10); padding-left:var(--wc-space-8); padding-right:var(--wc-space-8); }
+  .app-summary-empty { margin-top:12vh; }
+  /* Import notes sit above the threads pill instead of under it. */
+  .app-page-note, .app-page .archive-status { left:var(--wc-space-8); right:var(--wc-space-8); transform:none; text-align:center;
+    bottom:calc(var(--wc-space-9) + var(--wc-touch-target)); }
 }
