@@ -61,6 +61,9 @@
   /* Canvas file type in the drawer. */
   --wc-canvas: #5b5bd6;
   --wc-canvas-surface: #eeeefc;
+  /* Text documents (written or pasted Markdown) in the drawer. */
+  --wc-text-doc: #2f7a4f;
+  --wc-text-doc-surface: #e7f4ec;
 
   /* Assistant marks, used only by Avatar through the agent registry */
   --wc-agent-claude: #d97757;
@@ -110,6 +113,8 @@
   --wc-menu-width: 248px;
   --wc-drawer-tab-height: 38px;
   --wc-float-gap: 8px;
+  /* The text editor's bar starts after the My Pages button. */
+  --wc-text-bar-inset: 150px;
   /* Phones: the slim top bar, and finger-sized rows and buttons. */
   --wc-topbar-height: 52px;
   --wc-touch-target: 44px;

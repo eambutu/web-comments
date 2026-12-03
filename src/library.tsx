@@ -11,13 +11,15 @@ import {
   type Activity, type Entry, type Folder, type Snapshot,
 } from './library-data';
 import { RemoveSourceDialog } from './library-source';
+import { isTextSource, newTextSource } from './text-source';
+import type { TextDraft } from './text-editor';
 import { createCanvas, listCanvases, markCanvasSeen, removeCanvas, renameCanvas, watchCanvases, type CanvasEntry } from './canvas-data';
 import type { Capture } from './model';
 import { PageComments } from './page-comments';
 import { SummaryView } from './summary-view';
 import {
   CanvasIcon, CheckIcon, DocumentRow, ExternalIcon, FolderIcon, FolderPlusIcon, FolderRow, HoverDrawer, MoveIcon, InlineInput, LinkIcon, Menu, MenuDivider, MenuItem, OpenIcon, PencilIcon, PillButton,
-  PillGroup, PillLink, PlusIcon, RefreshIcon, TrashIcon, CloseIcon, IconButton, MoreIcon, SparkleIcon, ViewTabs, type Status,
+  PillGroup, PillLink, PlusIcon, RefreshIcon, TextIcon, TrashIcon, CloseIcon, IconButton, MoreIcon, SparkleIcon, ViewTabs, type Status,
 } from './ui';
 import '@fontsource-variable/inter';
 import './ui/tokens.css';
@@ -28,6 +30,8 @@ import './library.css';
 
 // The tldraw editor loads only when a canvas opens.
 const CanvasView=lazy(()=>import('./canvas-view'));
+// So does the Markdown editor, when a person writes or edits a text document.
+const TextEditor=lazy(()=>import('./text-editor'));
 
 function LibraryApp() {
   const [config,setConfig]=useState<Config|null>(null);
@@ -137,6 +141,10 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   const [canvasId,setCanvasId]=useState<string|null>(null);
   const [canvasSaving,setCanvasSaving]=useState(false);
   const [removeCanvasTarget,setRemoveCanvasTarget]=useState<CanvasEntry|null>(null);
+  // The text document being written or edited, when the main area shows the editor.
+  const [writing,setWriting]=useState<TextDraft|null>(null);
+  const [textBusy,setTextBusy]=useState(false);
+  const textDirty=useRef(false);
   const [copied,setCopied]=useState(false);
   const [pageMenu,setPageMenu]=useState(false);
   const [drawerOpen,setDrawerOpen]=useState(false);
@@ -176,7 +184,61 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
     return ()=>{stop?.();clearTimeout(timer);};
   },[comments,refreshActivity]);
 
+  // Opening something else leaves the editor. Unsaved text is kept only if the person says so.
+  function leaveText() {
+    if (!writing) return true;
+    if (textDirty.current && !confirm('Discard the unsaved text?')) return false;
+    textDirty.current=false;
+    setWriting(null);
+    return true;
+  }
+  function newText() {
+    if (!leaveText()) return;
+    operation.current++;
+    // The open page unmounts behind the editor, and remounts with a fresh adapter afterwards.
+    setStatus('');setCanvasId(null);setPage(null);
+    setWriting({key:crypto.randomUUID(),source:newTextSource(),title:'',markdown:''});
+    history.replaceState(null,'','/library');
+  }
+  async function editText(entry:Entry) {
+    if (!leaveText()) return;
+    const current=++operation.current;
+    setStatus('');
+    try {
+      const shown=open?.entry?.id===entry.id ? open.snapshot : await loadSnapshot(db,entry.id);
+      if (current!==operation.current) return;
+      const markdown=shown.kind==='html' ? shown.archive?.bundle.markdown : undefined;
+      if (markdown===undefined) throw Error('The text of this document could not be loaded.');
+      setCanvasId(null);setPage(null);
+      setWriting({key:crypto.randomUUID(),source:entry.source,title:entry.title,markdown,entryId:entry.id});
+    } catch (error) {
+      if (current===operation.current) setStatus(errorText(error));
+    }
+  }
+  // Saving renders the Markdown into a saved layout and sends it down the import path,
+  // which captures the text and keeps the threads of earlier versions.
+  async function saveText(title:string,markdown:string) {
+    const draft=writing!;
+    const existing=entries.find(entry=>entry.id===draft.entryId);
+    const job:Saving={key:crypto.randomUUID(),title,source:draft.source,kind:'html',id:existing?.id};
+    const current=++operation.current;
+    setTextBusy(true);
+    try {
+      const {textSnapshot}=await import('./text-editor');
+      const snapshot=await textSnapshot(db,owner,{source:draft.source,title,markdown});
+      if (current!==operation.current) return;
+      setSaving(items=>[job,...items]);
+      textDirty.current=false;
+      setWriting(null);setPage(null);setCanvasId(null);
+      setOpen({key:job.key,snapshot});
+    } catch (error) {
+      setStatus('Could not save this text. '+errorText(error));
+    } finally {
+      setTextBusy(false);
+    }
+  }
   function openCanvas(id:string) {
+    if (!leaveText()) return;
     operation.current++;
     setStatus('');
     setOpen(null);setPage(null);setCanvasId(id);
@@ -223,6 +285,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   }
 
   async function openEntry(entry:Entry,list?:Folder[]) {
+    if (!leaveText()) return;
     reveal(entry.folder,list);
     const current=++operation.current;
     setStatus('');
@@ -287,9 +350,13 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       if (!live) return;
       const item:Entry={id:saved.page_id,source:capture.url,title:capture.title,capturedTitle:capture.title,kind:capture.kind,
         importedAt:new Date().toISOString(),complete:capture.complete};
+      const text=isTextSource(item.source);
       setEntries(items=>{
         const existing=items.find(entry=>entry.id===item.id);
-        const next={...item,title:existing && existing.title!==existing.capturedTitle?existing.title:item.title,folder:existing?.folder ?? null};
+        // A text document takes the title from its editor, so a rename made in the drawer gives way.
+        const renamed=existing && existing.title!==existing.capturedTitle;
+        if (text && renamed) void renameLibraryEntry(db,owner,item.id,'').catch(()=>{});
+        const next={...item,title:renamed && !text?existing.title:item.title,folder:existing?.folder ?? null};
         return [next,...items.filter(entry=>entry.id!==item.id)];
       });
       setOpen({...pending,entry:item,snapshot});
@@ -299,6 +366,16 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
     })().catch(error=>{
       if (!live) return;
       setSaving(items=>items.filter(job=>job.key!==pending.key));
+      const snapshot=pending.snapshot;
+      const markdown=snapshot.kind==='html' ? snapshot.archive?.bundle.markdown : undefined;
+      if (isTextSource(snapshot.source) && markdown!==undefined) {
+        // Nothing is lost: the editor comes back with the text.
+        const entry=entries.find(each=>each.source===snapshot.source);
+        setOpen(null);setPage(null);
+        setWriting({key:crypto.randomUUID(),source:snapshot.source,title:snapshot.title,markdown,entryId:entry?.id});
+        setStatus('Could not save this text. '+errorText(error));
+        return;
+      }
       setImportError(errorText(error));
     });
     return ()=>{live=false;};
@@ -484,7 +561,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
     }
   }
 
-  const sources=entries.filter(entry=>entry.kind==='html').map(entry=>entry.source).join('\n');
+  const sources=entries.filter(entry=>entry.kind==='html' && !isTextSource(entry.source)).map(entry=>entry.source).join('\n');
   useEffect(()=>{
     if (!sources) return;
     const {found,missing}=cachedIcons(sources.split('\n'));
@@ -499,6 +576,8 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   const savingIds=new Set(saving.flatMap(job=>job.id ?? []));
   const newRows=saving.filter(job=>!job.id || !entries.some(entry=>entry.id===job.id));
   const current=open?.entry;
+  // The open page's controls step aside while the editor is up.
+  const shown=writing ? undefined : current;
   // The closed drawer's button points to work elsewhere: a new reply in another document, or a save in progress.
   const drawerStatus:Status=entries.some(entry=>entry.id!==current?.id && activity.get(entry.id)?.unseenReply)
     || canvases.some(canvas=>canvas.id!==canvasId && canvas.aiEdit) ? 'reply'
@@ -518,7 +597,10 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       <button type="button" className="wc-drawer-import wc-drawer-folder" aria-label="New folder" title="New folder"
         onClick={()=>setCreating({parent:null,value:''})}><FolderPlusIcon/></button>
     </div>;
-  const canvasButton=!importing && <button type="button" className="wc-drawer-import" onClick={()=>void newCanvas()}><CanvasIcon/>New canvas</button>;
+  const canvasButton=!importing && <div className="wc-drawer-actions">
+    <button type="button" className="wc-drawer-import" onClick={newText}><TextIcon/>New text</button>
+    <button type="button" className="wc-drawer-import" onClick={()=>void newCanvas()}><CanvasIcon/>New canvas</button>
+  </div>;
 
   // The drawer's tree: at each level, folders by name, then documents newest first.
   const statusFor=(entry:Entry)=>statusOf(entry,activity.get(entry.id),savingIds.has(entry.id));
@@ -574,11 +656,12 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
           current={canvasId===id} autoFocus={renamed===id} menuOpen={menuId===id}
           status={canvasId===id && canvasSaving ? 'saving' : canvas.aiEdit ? 'reply' : 'none'}
           onOpen={()=>{if (canvasId!==id) openCanvas(id);}} onMenu={anchor=>showCanvasMenu(canvas,anchor)}/>);
-      } else if (entry) rows.push(<DocumentRow key={entry.id} id={'library-source-'+entry.id} title={entry.title} kind={entry.kind} host={host(entry.source)}
+      } else if (entry) rows.push(<DocumentRow key={entry.id} id={'library-source-'+entry.id} title={entry.title}
+        kind={isTextSource(entry.source)?'text':entry.kind} host={isTextSource(entry.source)?undefined:host(entry.source)}
         icon={icons.get(entry.source) ?? undefined} depth={depth} dropFolder={parent ?? ''}
-        current={current?.id===entry.id && !canvasId} autoFocus={renamed===entry.id} menuOpen={menuId===entry.id}
+        current={current?.id===entry.id && !canvasId && (!writing || writing.entryId===entry.id)} autoFocus={renamed===entry.id} menuOpen={menuId===entry.id}
         status={statusFor(entry)}
-        onOpen={()=>{if (current?.id!==entry.id || canvasId) void openEntry(entry);}} onMenu={anchor=>showMenu({entry},anchor)}
+        onOpen={()=>{if (current?.id!==entry.id || canvasId || writing) void openEntry(entry);}} onMenu={anchor=>showMenu({entry},anchor)}
         onDragStart={event=>startDrag(event,{type:'page',id:entry.id})} onDragEnd={endDrag}/>);
     }
     return rows;
@@ -609,7 +692,13 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
 
   return <div className="app">
     <main className="app-page" aria-label={current?.title ?? open?.snapshot.title ?? 'Saved page'}>
-      {canvasId
+      {writing
+        ? <Suspense fallback={<p className="app-canvas-loading" role="status">Opening editor…</p>}>
+          <TextEditor key={writing.key} draft={writing} phone={phone} busy={textBusy} onDirty={dirty=>{textDirty.current=dirty;}}
+            onSave={(title,markdown)=>void saveText(title,markdown)}
+            onCancel={()=>{textDirty.current=false;setWriting(null);if (!open && entries[0]) void openEntry(entries[0]);}}/>
+        </Suspense>
+        : canvasId
         ? <Suspense fallback={<div className="app-canvas"><p className="app-canvas-loading" role="status">Opening canvas…</p></div>}>
           <CanvasView key={canvasId} db={db} id={canvasId} licenseKey={tldrawLicenseKey} revision={openCanvasEntry?.revision ?? 0}
             onError={setStatus} onSaving={setCanvasSaving}/>
@@ -623,35 +712,40 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
         : !loading && !entries.length && !saving.length && !canvases.length && <section className="app-empty">
           <div className="wc-surface app-empty-card">
             <h1>Import a public article or PDF</h1>
-            <p>Paste a link to save the page. Then select any passage to comment, and ask your AI assistant to reply.</p>
+            <p>Paste a link to save the page, or write or paste your own text. Then select any passage to comment, and ask your AI assistant to reply.</p>
             {importing ? importField : <div className="app-empty-actions">
               <PillButton variant="filled" icon={<PlusIcon/>} onClick={()=>setImporting(true)}>Import a link</PillButton>
+              <PillButton icon={<TextIcon/>} onClick={newText}>Write or paste text</PillButton>
               <PillButton icon={<CanvasIcon/>} onClick={()=>void newCanvas()}>New canvas</PillButton>
             </div>}
             {importError && <p className="app-error" role="alert">{importError}</p>}
           </div>
         </section>}
     </main>
-    {current && view==='summary' && <SummaryView key={current.id} db={db} owner={owner} page={current.id} title={current.title}
-      source={open!.snapshot.source} shareLink={shareLink(current.id)} comments={comments} onCopy={text=>void copy(text)} onError={setStatus} topInset={topControls}/>}
-    {current && <ViewTabs label="View" className="app-tabs" value={view} onChange={showView} options={[
+    {shown && view==='summary' && <SummaryView key={shown.id} db={db} owner={owner} page={shown.id} title={shown.title}
+      source={open!.snapshot.source} shareLink={shareLink(shown.id)} comments={comments} onCopy={text=>void copy(text)} onError={setStatus} topInset={topControls}/>}
+    {shown && <ViewTabs label="View" className="app-tabs" value={view} onChange={showView} options={[
       {value:'page',label:'Page'},{value:'summary',label:'Summary',icon:<SparkleIcon size="sm"/>},
     ]}/>}
-    {store && page && current && view==='page' && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill topInset={topControls} covered={phone && drawerOpen}/>}
-    {current && phone && <div className="app-topbar" aria-hidden="true"/>}
-    {current && (phone
+    {store && page && shown && view==='page' && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill topInset={topControls} covered={phone && drawerOpen}/>}
+    {shown && phone && <div className="app-topbar" aria-hidden="true"/>}
+    {shown && (phone
       ? <div className="app-actions app-actions-compact">
         <IconButton label="Page actions" aria-haspopup="menu" aria-expanded={pageMenu} onClick={()=>setPageMenu(shown=>!shown)}>
           <MoreIcon size="lg"/></IconButton>
         {copied && <span className="app-copied wc-surface" role="status">Link copied</span>}
       </div>
       : <PillGroup label="Page actions" className="app-actions">
-        <PillLink href={current.source} icon={<ExternalIcon size="sm"/>}>Live page</PillLink>
-        <PillButton variant="filled" onClick={()=>void copy(shareLink(current.id))}>{copied?'Copied':'Share'}</PillButton>
+        {isTextSource(shown.source)
+          ? <PillButton variant="ghost" icon={<PencilIcon size="sm"/>} onClick={()=>void editText(shown)}>Edit text</PillButton>
+          : <PillLink href={shown.source} icon={<ExternalIcon size="sm"/>}>Live page</PillLink>}
+        <PillButton variant="filled" onClick={()=>void copy(shareLink(shown.id))}>{copied?'Copied':'Share'}</PillButton>
       </PillGroup>)}
-    {current && pageMenu && <Menu label="Page actions" className="app-menu app-page-menu">
-      <MenuItem icon={<LinkIcon/>} onClick={()=>{setPageMenu(false);void copy(shareLink(current.id));}}>Copy share link</MenuItem>
-      <MenuItem icon={<OpenIcon/>} onClick={()=>{setPageMenu(false);open_(current.source);}}>Open live page</MenuItem>
+    {shown && pageMenu && <Menu label="Page actions" className="app-menu app-page-menu">
+      <MenuItem icon={<LinkIcon/>} onClick={()=>{setPageMenu(false);void copy(shareLink(shown.id));}}>Copy share link</MenuItem>
+      {isTextSource(shown.source)
+        ? <MenuItem icon={<PencilIcon/>} onClick={()=>{setPageMenu(false);void editText(shown);}}>Edit text</MenuItem>
+        : <MenuItem icon={<OpenIcon/>} onClick={()=>{setPageMenu(false);open_(shown.source);}}>Open live page</MenuItem>}
     </Menu>}
     {openCanvasEntry && <PillGroup label="Canvas actions" className="app-canvas-actions">
       <span className="app-canvas-title" title={openCanvasEntry.title}>{openCanvasEntry.title}</span>
@@ -676,11 +770,12 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
           if (drag && place!==null) void moveTo(drag,place || null);
           endDrag();
         }}>
-        {newRows.map(job=><DocumentRow key={job.key} title={job.title} kind={job.kind} host={host(job.source)} status="saving"
+        {newRows.map(job=><DocumentRow key={job.key} title={job.title} kind={isTextSource(job.source)?'text':job.kind}
+          host={isTextSource(job.source)?undefined:host(job.source)} status="saving"
           onOpen={()=>{}} onMenu={()=>{}}/>)}
         {level(null,0)}
         {!entries.length && !canvases.length && !newRows.length && !folders.length && !creating && !loading
-          && <p className="wc-drawer-empty">Imported documents and canvases appear here.</p>}
+          && <p className="wc-drawer-empty">Imported documents, texts and canvases appear here.</p>}
       </div>
     </HoverDrawer>
     {menu?.move && (()=>{
@@ -724,16 +819,19 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
     </Menu>}
     {menu?.entry && !menu.move && <Menu label={'Actions for '+menu.entry.title} className="app-menu" style={{left:menu.left,top:menu.top}} header={<>
       <p className="wc-menu-title">{menu.entry.title}</p>
-      <p>{host(menu.entry.source)} · Saved {savedOn(menu.entry.importedAt)}</p>
+      <p>{isTextSource(menu.entry.source)?'Text':host(menu.entry.source)} · Saved {savedOn(menu.entry.importedAt)}</p>
       <p>{summary(activity.get(menu.entry.id))}</p>
     </>}>
-      <MenuItem icon={<OpenIcon/>} onClick={()=>{open_(menu.entry.source);setMenu(null);}}>Open live page</MenuItem>
+      {isTextSource(menu.entry.source)
+        ? <MenuItem icon={<PencilIcon/>} detail="Your threads stay on the text they quote"
+          onClick={()=>{const entry=menu.entry!;setMenu(null);void editText(entry);}}>Edit text</MenuItem>
+        : <MenuItem icon={<OpenIcon/>} onClick={()=>{open_(menu.entry.source);setMenu(null);}}>Open live page</MenuItem>}
       <MenuItem icon={<LinkIcon/>} onClick={()=>{void copy(shareLink(menu.entry.id));setMenu(null);}}>Copy share link</MenuItem>
       <MenuItem icon={<PencilIcon/>} onClick={()=>{setRenaming({id:menu.entry!.id,value:menu.entry!.title});setMenu(null);}}>Rename</MenuItem>
       <MenuItem icon={<MoveIcon/>} onClick={()=>setMenu({...menu,move:true})}>Move to…</MenuItem>
-      <MenuItem icon={<RefreshIcon/>} detail="Re-captures the page and keeps your threads"
+      {!isTextSource(menu.entry.source) && <MenuItem icon={<RefreshIcon/>} detail="Re-captures the page and keeps your threads"
         disabled={savingIds.has(menu.entry.id)}
-        onClick={()=>{const entry=menu.entry;setMenu(null);void startImport(entry.source,entry);}}>Save a fresh copy</MenuItem>
+        onClick={()=>{const entry=menu.entry;setMenu(null);void startImport(entry.source,entry);}}>Save a fresh copy</MenuItem>}
       <MenuDivider/>
       <MenuItem icon={<TrashIcon/>} danger onClick={()=>{setRemoveTarget(menu.entry);setMenu(null);}}>Remove from library</MenuItem>
     </Menu>}

@@ -25,7 +25,10 @@ export type ArticleArchive = {
   missingAssets:number;
   videos?:ArchiveVideo[];
   figures?:ArchiveFigure[];
+  // The Markdown source of a text document, so it can be edited again.
+  markdown?:string;
 };
+export const maxMarkdownChars=500_000;
 
 function isArchiveFigures(value:unknown) {
   return Array.isArray(value) && value.length<=maxArchiveFigures && value.every((figure,index)=>
@@ -45,6 +48,7 @@ export function isArticleArchive(value:unknown):value is ArticleArchive {
   if (archive.version!==1 || typeof archive.html!=='string' || archive.html.length>maxArchiveBytes ||
       typeof archive.missingAssets!=='number' || !Number.isSafeInteger(archive.missingAssets) || archive.missingAssets<0) return false;
   if (archive.figures!==undefined && !isArchiveFigures(archive.figures)) return false;
+  if (archive.markdown!==undefined && (typeof archive.markdown!=='string' || archive.markdown.length>maxMarkdownChars)) return false;
   if (archive.videos===undefined) return true;
   if (!Array.isArray(archive.videos) || archive.videos.length>maxArticleVideos) return false;
   let total=0;

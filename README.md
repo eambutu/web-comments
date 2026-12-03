@@ -34,6 +34,10 @@ Hover a document and click ⋯, or right-click it, for **Open live page**, **Cop
 
 The library saves a private copy of each article’s layout, with the publisher’s markup, styles, fonts, images, and supported MP4 videos, or a private copy of the PDF. If the layout cannot be shown, the library shows the article’s saved text, and comments stay attached. Press play or seek using the video’s native controls. The Library loads its private copy when you scroll near the player. A figure that the publisher draws on a canvas with an inline script plays in the saved layout: the library runs only that figure's script in a separate sandboxed frame with no network access, laid over the figure. Other canvases show a placeholder that links to the original. Embedded players and streaming playlists still need the original page. Import an older source again to capture newly supported media. Public import can fail when a site requires a browser login, loads the article with JavaScript, or restricts automated downloads.
 
+### Comment on your own text
+
+To comment on text that isn't on the web, such as an answer from ChatGPT, Claude or Gemini, open **My Pages** and click **New text**. Write or paste Markdown on the left and check the page on the right; headings, lists, task lists, tables, code, links and math all render. The title follows the first heading until you type your own. Click **Save** (or press ⌘↵) and the text opens as a page you can select, comment on, summarize and send to your AI assistant like any import. **Edit text** at the top reopens the editor; saving makes a new version, and threads stay on the passages they quote. Linked images show their description, since a saved page keeps no outside files.
+
 ## Try the playground
 
 Click **Select a sample passage**, then **Comment** or C. Post a comment, then click **Preview replies** to see a sample reply from Claude. Sample comments clear on reload.

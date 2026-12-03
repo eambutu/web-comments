@@ -169,3 +169,31 @@ html, body { margin:0; height:100%; background:var(--wc-surface); color:var(--wc
   .app-canvas-actions { top:calc(var(--wc-space-6) + var(--wc-drawer-tab-height) + var(--wc-float-gap)); }
   .app-canvas-title { display:none; }
 }
+
+/* Text documents: the Markdown editor fills the page. The bar clears the My Pages button on the left;
+   the source and its preview sit side by side, or behind Write and Preview tabs on a phone. */
+.app-text { position:absolute; inset:0; display:flex; flex-direction:column; background:var(--wc-surface); }
+.app-text-bar { display:flex; align-items:center; gap:var(--wc-space-6); flex:none;
+  padding:var(--wc-space-6) var(--wc-space-6) var(--wc-space-6) var(--wc-text-bar-inset); border-bottom:1px solid var(--wc-divider); }
+.app-text-title { flex:1; min-width:0; height:var(--wc-drawer-tab-height); padding:0 var(--wc-space-4); border:1px solid transparent;
+  border-radius:var(--wc-radius-input); background:transparent; color:var(--wc-text); font:var(--wc-weight-semibold) 17px/1.2 var(--wc-font); }
+.app-text-title:hover { background:var(--wc-hover); }
+.app-text-title:focus { outline:none; border-color:var(--wc-accent); background:var(--wc-surface); box-shadow:0 0 0 3px var(--wc-accent-ring); }
+.app-text-title::placeholder { color:var(--wc-text-muted); }
+.app-text-buttons { display:flex; gap:var(--wc-space-3); flex:none; }
+.app-text-panes { display:grid; grid-template-columns:1fr 1fr; flex:1; min-height:0; }
+.app-text-panes[data-single] { grid-template-columns:1fr; }
+.app-text-source { box-sizing:border-box; width:100%; height:100%; margin:0; padding:var(--wc-space-10) var(--wc-space-10) 96px; resize:none;
+  border:0; border-right:1px solid var(--wc-divider); outline:none; background:var(--wc-surface-page); color:var(--wc-text-body);
+  font:14px/1.65 var(--wc-font-mono); tab-size:2; }
+.app-text-source::placeholder { color:var(--wc-text-muted); }
+.app-text-preview { min-width:0; overflow:auto; overscroll-behavior:contain; }
+.app-text-preview .md { padding-top:var(--wc-space-10); }
+.app-text-placeholder { margin:var(--wc-space-10); color:var(--wc-text-muted); }
+@media (max-width:640px), (max-height:500px) {
+  .app-text-bar { flex-wrap:wrap; gap:var(--wc-space-4); padding:calc(var(--wc-space-6) + var(--wc-drawer-tab-height) + var(--wc-float-gap)) var(--wc-space-6) var(--wc-space-4); }
+  .app-text-title { flex-basis:100%; order:-1; }
+  .app-text-tabs { margin-right:auto; }
+  .app-text-source { padding:var(--wc-space-8) var(--wc-space-8) 96px; border-right:0; font-size:15px; }
+  .app-text-preview .md { padding:var(--wc-space-8) var(--wc-space-8) 96px; }
+}
