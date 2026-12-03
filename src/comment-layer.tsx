@@ -94,7 +94,7 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
   const {signal}=abort;
   let active:Active=null,threads:Thread[]=[],counts:Record<string,number>={};
   let targets=new Map<string,Target>(),selected:Range|null=null;
-  let raf=0,reindex=0,cardHeight=120,dirty=false,unavailable=false;
+  let raf=0,reindex=0,cardHeight=120,dirty=false,unavailable=false,covered=false;
   let returnFocus:Element|null=null;
   let view:View={markers:[],bar:null,threads:0,showPill:alwaysShowPill,unavailable:false,listing:false};
   // An open card keeps its offset from its passage, so it scrolls with the page instead of following.
@@ -180,7 +180,7 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
     const width=document.documentElement.clientWidth;
     const narrow=width<=phoneWidth;
     let bar:View['bar']=null;
-    if (selected && active?.type!=='draft' && !unavailable) {
+    if (selected && active?.type!=='draft' && !unavailable && !covered) {
       const line=visibleLine(selected,true),box=line && translate(line,adapter.doc.defaultView!);
       // A phone draws its own Copy menu at the selection, so the bar docks at the bottom of the screen.
       if (box && touch()) bar={x:0,y:Math.round(innerHeight-keyboardTop()+20),docked:true};
@@ -202,7 +202,7 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
       markers.push({id:thread.id,x,y,count:counts[thread.id] ?? 1,index});
     });
     const sheetOpen=narrow && !!active && !surface.hidden;
-    publish({markers,bar,threads:list.length,showPill:(alwaysShowPill || list.length>0) && !bar?.docked && !sheetOpen,unavailable,
+    publish({markers,bar,threads:list.length,showPill:(alwaysShowPill || list.length>0) && !bar?.docked && !sheetOpen && !covered,unavailable,
       listing:active?.type==='list' && !surface.hidden});
     if (!active || surface.hidden) return;
     const anchor=active.type==='draft'?rangePlace(active.range,adapter.doc.defaultView!)
@@ -324,6 +324,11 @@ export function commentLayer({adapter,surface,post,openPanel,alwaysShowPill=fals
   return {
     receive,
     current:():PageToCard=>active?.type==='thread'?{type:'thread',id:active.id}:{type:'closed'},
+    setCovered(value:boolean) {
+      if (covered===value) return;
+      covered=value;
+      drawSoon();
+    },
     setUnavailable(value:boolean) {
       if (unavailable===value) return;
       unavailable=value;

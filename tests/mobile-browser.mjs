@@ -104,6 +104,7 @@ async function verify() {
     await more.waitFor({state:'visible'});
     const rowBox=await page.locator('.wc-doc-row').first().boundingBox();
     assert.ok(rowBox.height>=44,'drawer rows are at least 44px tall');
+    assert.equal(await page.locator('[data-web-comments-layer]').locator('.wc-threads-pill').count(),0,'the pill steps aside for the drawer');
     await shot('3-drawer');
     await more.tap();
     await page.getByRole('menuitem',{name:'Rename'}).waitFor();

@@ -63,7 +63,7 @@ function topControls() {
   return Math.max(0,...[...document.querySelectorAll('.app-topbar,.app-actions,.app-tabs,.wc-drawer-tab')].map(node=>node.getBoundingClientRect().bottom));
 }
 // Phones get one slim bar across the top instead of three floating groups. Keep in step with library.css.
-const phoneQuery='(max-width:640px)';
+const phoneQuery='(max-width:640px), (max-height:500px)';
 function usePhone() {
   const [phone,setPhone]=useState(()=>matchMedia(phoneQuery).matches);
   useEffect(()=>{
@@ -107,6 +107,7 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
   const [removeTarget,setRemoveTarget]=useState<Entry|null>(null);
   const [copied,setCopied]=useState(false);
   const [pageMenu,setPageMenu]=useState(false);
+  const [drawerOpen,setDrawerOpen]=useState(false);
   const phone=usePhone();
   const [icons,setIcons]=useState<Map<string,string|null>>(new Map());
   // The saved page, or the summary an assistant wrote for it.
@@ -339,13 +340,13 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
     {current && <ViewTabs label="View" className="app-tabs" value={view} onChange={showView} options={[
       {value:'page',label:'Page'},{value:'summary',label:'Summary',icon:<SparkleIcon size="sm"/>},
     ]}/>}
-    {store && page && current && view==='page' && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill topInset={topControls}/>}
+    {store && page && current && view==='page' && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill topInset={topControls} covered={phone && drawerOpen}/>}
     {current && phone && <div className="app-topbar" aria-hidden="true"/>}
     {current && (phone
       ? <div className="app-actions app-actions-compact">
-        {copied ? <span className="app-copied" role="status">Copied</span>
-          : <IconButton label="Page actions" aria-haspopup="menu" aria-expanded={pageMenu} onClick={()=>setPageMenu(shown=>!shown)}>
-            <MoreIcon size="lg"/></IconButton>}
+        <IconButton label="Page actions" aria-haspopup="menu" aria-expanded={pageMenu} onClick={()=>setPageMenu(shown=>!shown)}>
+          <MoreIcon size="lg"/></IconButton>
+        {copied && <span className="app-copied wc-surface" role="status">Link copied</span>}
       </div>
       : <PillGroup label="Page actions" className="app-actions">
         <PillLink href={current.source} icon={<ExternalIcon size="sm"/>}>Live page</PillLink>
@@ -357,7 +358,7 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
     </Menu>}
     {status && <p className="app-toast wc-surface" role="alert">{status}
       <IconButton label="Dismiss" variant="quiet" size="sm" onClick={()=>setStatus('')}><CloseIcon size="sm"/></IconButton></p>}
-    <HoverDrawer label="My pages" button="My Pages" status={drawerStatus} onOpenChange={shown=>{if (shown) refreshActivity();}} keepOpen={!!menu || importing || !!renaming || !!removeTarget} footer={<>
+    <HoverDrawer label="My pages" button="My Pages" status={drawerStatus} onOpenChange={shown=>{setDrawerOpen(shown);if (shown) refreshActivity();}} keepOpen={!!menu || importing || !!renaming || !!removeTarget} footer={<>
       {importField}
       {importError && entries.length>0 && <p className="wc-drawer-error" role="alert">{importError}</p>}
       <button type="button" className="app-sign-out" onClick={()=>void db.auth.signOut()}>Sign out</button>
