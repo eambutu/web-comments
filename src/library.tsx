@@ -67,7 +67,7 @@ type Creating = {parent:string|null;value:string;move?:Movable;busy?:boolean};
 
 const indent=(depth:number)=>({'--wc-depth':depth} as React.CSSProperties);
 // A closed folder shows the most urgent status inside it, in statusOf's order.
-const urgency:Status[]=['none','responding','waiting','reply','incomplete','saving'];
+const urgency:Status[]=['none','responding','reply','incomplete','saving'];
 const openFoldersKey='wc-open-folders';
 function storedOpenFolders() {
   try {return new Set<string>(JSON.parse(localStorage.getItem(openFoldersKey) ?? '[]'));} catch {return new Set<string>();}
@@ -85,7 +85,6 @@ function statusOf(entry:Entry,activity:Activity|undefined,saving:boolean):Status
   if (saving) return 'saving';
   if (entry.complete===false) return 'incomplete';
   if (activity?.unseenReply) return 'reply';
-  if (activity?.waiting) return 'waiting';
   if (activity?.responding) return 'responding';
   return 'none';
 }

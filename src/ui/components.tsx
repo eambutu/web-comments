@@ -32,10 +32,10 @@ export const IconButton=forwardRef<HTMLButtonElement,{label:string;variant?:'gho
     className={cx('wc-icon-button','wc-icon-button-'+variant,'wc-icon-button-'+size,className)} {...rest}>{children}</button>;
 });
 
-export type Status='incomplete'|'saving'|'reply'|'waiting'|'responding'|'none';
+export type Status='incomplete'|'saving'|'reply'|'responding'|'none';
 export const statusLabels:Record<Status,string>={
   incomplete:'Import incomplete',saving:'Saving',reply:'New AI reply',
-  waiting:'Needs sending to AI',responding:'AI is responding',none:'',
+  responding:'AI is responding',none:'',
 };
 // The drawer's per-document state. No numbers: color and motion carry it.
 export function StatusIndicator({state}:{state:Status}) {
@@ -44,8 +44,7 @@ export function StatusIndicator({state}:{state:Status}) {
   const spinner=state==='saving' || state==='responding';
   return <span className={'wc-status wc-status-'+state} title={label} role="img" aria-label={label}>
     {spinner ? <svg className="wc-spinner" viewBox="0 0 24 24" aria-hidden="true" fill="none" strokeWidth="3" strokeLinecap="round">
-      {state==='responding' && <circle className="wc-spinner-track" cx="12" cy="12" r="9"/>}
-      <path className="wc-spinner-head" d={state==='responding'?'M12 3a9 9 0 0 1 9 9':'M12 3a9 9 0 1 1-9 9'}/>
+      <path className="wc-spinner-head" d="M12 3a9 9 0 1 1-9 9"/>
     </svg> : <span className="wc-dot"/>}
   </span>;
 }
