@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 // The documents drawer: rename, the per-document menu and removal with confirmation,
 // by mouse, touch and keyboard.
 export async function verifySourceRemoval(page,sourceUrl) {
-  const drawer=page.getByRole('navigation',{name:'Your documents'});
-  const tab=page.getByRole('button',{name:'Documents'});
+  const drawer=page.getByRole('navigation',{name:'My pages'});
+  const tab=page.getByRole('button',{name:'My Pages'});
   const row=title=>drawer.locator('.wc-doc-row').filter({hasText:title});
   const opened=name=>page.getByRole('main',{name,exact:true});
   const menu=page.getByRole('menu');
@@ -21,7 +21,7 @@ export async function verifySourceRemoval(page,sourceUrl) {
   await opened('Field report').waitFor();
   const firstAddress=page.url();
 
-  // Idle: only the Documents button shows. Hover opens the drawer, leaving closes it.
+  // Idle: only the My Pages button shows. Hover opens the drawer, leaving closes it.
   // Set LIBRARY_SCREENSHOTS to a folder to save both states.
   assert.equal(await drawer.count(),0);
   const shots=process.env.LIBRARY_SCREENSHOTS;
@@ -29,6 +29,9 @@ export async function verifySourceRemoval(page,sourceUrl) {
   await showDrawer();
   if (shots) await page.screenshot({path:shots+'/library-drawer.png'});
   assert.equal(await row('Field report').locator('[aria-current="page"]').count(),1);
+  // A site's favicon replaces its initial once loaded. Sites without one keep the initial.
+  await row('Field report').locator('img.wc-site-icon').waitFor();
+  assert.equal(await row('Notebook').locator('img').count(),0);
   await page.mouse.move(900,500);
   await drawer.waitFor({state:'detached'});
 

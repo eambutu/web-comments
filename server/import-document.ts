@@ -62,3 +62,4 @@ export async function importDocument(input:string,audit?:ImportAudit,replay?:typ
   }
 }
 export { HeldArchives } from './held-archives';
+export { iconCandidates, iconType } from './site-icon';

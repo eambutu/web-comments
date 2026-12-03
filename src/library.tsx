@@ -6,7 +6,7 @@ import { ArticleView, PdfView, type ReadyPage } from './article-view';
 import { errorText, loadConfig, saveCapture, type Config } from './client';
 import { savedComments } from './comment-store';
 import {
-  fetchSnapshot, libraryActivity, listLibrary, loadSnapshot, removeLibraryEntry, renameLibraryEntry, saveLibrarySnapshot,
+  cachedIcons, fetchIcons, fetchSnapshot, libraryActivity, listLibrary, loadSnapshot, removeLibraryEntry, renameLibraryEntry, saveLibrarySnapshot,
   type Activity, type Entry, type Snapshot,
 } from './library-data';
 import { RemoveSourceDialog } from './library-source';
@@ -90,6 +90,7 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
   const [importError,setImportError]=useState('');
   const [removeTarget,setRemoveTarget]=useState<Entry|null>(null);
   const [copied,setCopied]=useState(false);
+  const [icons,setIcons]=useState<Map<string,string|null>>(new Map());
   const operation=useRef(0);
   const comments=useMemo(()=>savedComments(db,owner),[db,owner]);
   const shareLink=(id:string)=>origin+'/p/'+id;
@@ -251,6 +252,18 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
     setMenu({entry,left:Math.min(box.right+8,innerWidth-256),top:Math.max(8,Math.min(box.top,innerHeight-340))});
   }
 
+  const sources=entries.filter(entry=>entry.kind==='html').map(entry=>entry.source).join('\n');
+  useEffect(()=>{
+    if (!sources) return;
+    const {found,missing}=cachedIcons(sources.split('\n'));
+    setIcons(known=>new Map([...known,...found]));
+    let live=true;
+    void fetchIcons(db,missing.filter(url=>!icons.has(url))).then(fetched=>{
+      if (live && fetched.size) setIcons(known=>new Map([...known,...fetched]));
+    }).catch(()=>{});
+    return ()=>{live=false;};
+  },[sources]);
+
   const savingIds=new Set(saving.flatMap(job=>job.id ?? []));
   const newRows=saving.filter(job=>!job.id || !entries.some(entry=>entry.id===job.id));
   const current=open?.entry;
@@ -292,7 +305,7 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
     </PillGroup>}
     {status && <p className="app-toast wc-surface" role="alert">{status}
       <IconButton label="Dismiss" variant="quiet" size="sm" onClick={()=>setStatus('')}><CloseIcon size="sm"/></IconButton></p>}
-    <HoverDrawer label="Your documents" status={drawerStatus} onOpenChange={shown=>{if (shown) refreshActivity();}} keepOpen={!!menu || importing || !!renaming || !!removeTarget} footer={<>
+    <HoverDrawer label="My pages" button="My Pages" status={drawerStatus} onOpenChange={shown=>{if (shown) refreshActivity();}} keepOpen={!!menu || importing || !!renaming || !!removeTarget} footer={<>
       {importField}
       {importError && entries.length>0 && <p className="wc-drawer-error" role="alert">{importError}</p>}
       <button type="button" className="app-sign-out" onClick={()=>void db.auth.signOut()}>Sign out</button>
@@ -304,6 +317,7 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
           onChange={value=>setRenaming({id:entry.id,value})} onSubmit={()=>void rename(entry.id,renaming.value)}
           onCancel={()=>{setRenaming(null);setRenamed(entry.id);}}/></div>
         : <DocumentRow key={entry.id} id={'library-source-'+entry.id} title={entry.title} kind={entry.kind} host={host(entry.source)}
+          icon={icons.get(entry.source) ?? undefined}
           current={current?.id===entry.id} autoFocus={renamed===entry.id} menuOpen={menu?.entry.id===entry.id}
           status={statusOf(entry,activity.get(entry.id),savingIds.has(entry.id))}
           onOpen={()=>{if (current?.id!==entry.id) void openEntry(entry);}} onMenu={anchor=>showMenu(entry,anchor)}/>)}
