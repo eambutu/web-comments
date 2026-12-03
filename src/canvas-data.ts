@@ -5,22 +5,33 @@ export type CanvasEntry = {
   id:string;title:string;updatedAt:string;createdAt:string;revision:number;
   // The assistant that edited the canvas since the person last opened it.
   aiEdit:{agent:string;at:string}|null;
+  // The folder holding it, or null at the top level.
+  folder:string|null;
 };
 export type CanvasDocument = {store:Record<string,unknown>;schema:unknown};
 export type StoredCanvas = {id:string;title:string;revision:number;document:CanvasDocument|null};
 
-type Row = {id:string;title:string;updated_at:string;created_at:string;revision:number;ai_edited_by:string|null;ai_edited_at:string|null;seen_at:string|null};
+type Row = {id:string;title:string;updated_at:string;created_at:string;revision:number;ai_edited_by:string|null;ai_edited_at:string|null;seen_at:string|null;folder_id?:string|null};
 const columns = 'id,title,updated_at,created_at,revision,ai_edited_by,ai_edited_at,seen_at';
+// Until the canvas folders migration runs, canvases list without a folder.
+let folderColumn = ',folder_id';
 function entry(row:Row):CanvasEntry {
   const unseen = row.ai_edited_by && row.ai_edited_at && (!row.seen_at || row.ai_edited_at>row.seen_at);
   return {id:row.id,title:row.title,updatedAt:row.updated_at,createdAt:row.created_at,revision:row.revision,
-    aiEdit:unseen ? {agent:row.ai_edited_by!,at:row.ai_edited_at!} : null};
+    aiEdit:unseen ? {agent:row.ai_edited_by!,at:row.ai_edited_at!} : null,folder:row.folder_id ?? null};
 }
 
 export async function listCanvases(db:SupabaseClient,owner:string) {
-  const {data,error} = await db.from('wc_canvases').select(columns).eq('owner',owner).order('updated_at',{ascending:false}).limit(500);
+  const list = () => db.from('wc_canvases').select(columns+folderColumn).eq('owner',owner).order('updated_at',{ascending:false}).limit(500);
+  let {data,error} = await list();
+  if (error && folderColumn && /folder_id/.test(error.message)) {folderColumn='';({data,error}=await list());}
   if (error) throw error;
-  return (data as Row[]).map(entry);
+  return (data as unknown as Row[]).map(entry);
+}
+export async function moveCanvas(db:SupabaseClient,owner:string,id:string,folder:string|null) {
+  const {data,error} = await db.from('wc_canvases').update({folder_id:folder}).eq('owner',owner).eq('id',id).select('id');
+  if (error) throw error;
+  if (!data?.length) throw new Error('This canvas is unavailable in your library.');
 }
 export async function createCanvas(db:SupabaseClient,title?:string) {
   const {data,error} = await db.rpc('wc_create_canvas',{title:title ?? null});

@@ -11,7 +11,7 @@ import {
   type Activity, type Entry, type Folder, type Snapshot,
 } from './library-data';
 import { RemoveSourceDialog } from './library-source';
-import { createCanvas, listCanvases, markCanvasSeen, removeCanvas, renameCanvas, watchCanvases, type CanvasEntry } from './canvas-data';
+import { createCanvas, listCanvases, markCanvasSeen, moveCanvas, removeCanvas, renameCanvas, watchCanvases, type CanvasEntry } from './canvas-data';
 import type { Capture } from './model';
 import { PageComments } from './page-comments';
 import { SummaryView } from './summary-view';
@@ -61,7 +61,7 @@ type Saving = {key:string;title:string;source:string;kind:Entry['kind'];id?:stri
 type MenuState = {top:number;left:number;move?:boolean} & ({entry:Entry;folder?:undefined;canvas?:undefined}
   |{folder:Folder;entry?:undefined;canvas?:undefined}|{canvas:CanvasEntry;entry?:undefined;folder?:undefined});
 // Something dragged, or moved from its menu.
-type Movable = {type:'page'|'folder';id:string};
+type Movable = {type:'page'|'canvas'|'folder';id:string};
 // A new folder's name field, at the top of its parent. move files that item into it once made.
 type Creating = {parent:string|null;value:string;move?:Movable;busy?:boolean};
 
@@ -176,10 +176,11 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
     return ()=>{stop?.();clearTimeout(timer);};
   },[comments,refreshActivity]);
 
-  function openCanvas(id:string) {
+  function openCanvas(id:string,list=canvases,folderList?:Folder[]) {
     operation.current++;
     setStatus('');
     setOpen(null);setPage(null);setCanvasId(id);
+    reveal(list.find(item=>item.id===id)?.folder,folderList);
     setCanvases(items=>items.map(item=>item.id===id?{...item,aiEdit:null}:item));
     history.replaceState(null,'','/library?canvas='+encodeURIComponent(id));
   }
@@ -207,7 +208,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   },[openFolders]);
   const folderIds=useMemo(()=>new Set(folders.map(folder=>folder.id)),[folders]);
   // A document whose folder is gone sits at the top level.
-  const placeOf=(entry:Entry)=>entry.folder && folderIds.has(entry.folder) ? entry.folder : null;
+  const placeOf=(entry:{folder?:string|null})=>entry.folder && folderIds.has(entry.folder) ? entry.folder : null;
   function ancestors(id:string|null|undefined) {
     const chain:string[]=[];
     for (let at=id; at && !chain.includes(at); at=folders.find(folder=>folder.id===at)?.parent) chain.push(at);
@@ -249,11 +250,11 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       const shared=sharedLink(query);
       if (shared) {address();void startImport(shared);return;}
       const canvas=drawings.find(item=>item.id===query.get('canvas'));
-      if (canvas) {openCanvas(canvas.id);return;}
+      if (canvas) {openCanvas(canvas.id,drawings,saved);return;}
       const previous=query.get('document');
       const entry=items.find(item=>item.id===previous) ?? items[0];
       if (entry) void openEntry(entry,saved);
-      else if (drawings[0]) openCanvas(drawings[0].id);
+      else if (drawings[0]) openCanvas(drawings[0].id,drawings,saved);
       else if (previous || query.get('canvas')) address();
     }).catch(error=>{if (live) setStatus(errorText(error));})
       .finally(()=>{if (live) setLoading(false);});
@@ -371,7 +372,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   }
   // Whether item can go into folder: never a folder into itself or a folder inside it.
   function canMove(item:Movable,folder:string|null) {
-    if (item.type==='page') return true;
+    if (item.type!=='folder') return true;
     return !folder || !ancestors(folder).includes(item.id);
   }
   async function moveTo(item:Movable,folder:string|null) {
@@ -386,6 +387,15 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
         setEntries(items=>items.map(each=>each.id===item.id?{...each,folder:entry.folder}:each));
         setStatus('Could not move this document. '+errorText(error));
       }
+    } else if (item.type==='canvas') {
+      const canvas=canvases.find(each=>each.id===item.id);
+      if (!canvas || placeOf(canvas)===folder) return;
+      setCanvases(items=>items.map(each=>each.id===item.id?{...each,folder}:each));
+      try {await moveCanvas(db,owner,item.id,folder);}
+      catch (error) {
+        setCanvases(items=>items.map(each=>each.id===item.id?{...each,folder:canvas.folder}:each));
+        setStatus('Could not move this canvas. '+errorText(error));
+      }
     } else {
       const moved=folders.find(each=>each.id===item.id);
       if (!moved || moved.parent===folder) return;
@@ -398,12 +408,13 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
     }
   }
   async function deleteFolder(folder:Folder) {
-    const before={entries,folders};
+    const before={entries,folders,canvases};
     setEntries(items=>items.map(each=>each.folder===folder.id?{...each,folder:folder.parent}:each));
+    setCanvases(items=>items.map(each=>each.folder===folder.id?{...each,folder:folder.parent}:each));
     setFolders(items=>items.filter(each=>each.id!==folder.id).map(each=>each.parent===folder.id?{...each,parent:folder.parent}:each));
     try {await removeFolder(db,folder.id);}
     catch (error) {
-      setEntries(before.entries);setFolders(before.folders);
+      setEntries(before.entries);setFolders(before.folders);setCanvases(before.canvases);
       setStatus('Could not remove this folder. '+errorText(error));
     }
   }
@@ -533,6 +544,10 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       const place=placeOf(entry);
       if (place && inside.has(place)) best=Math.max(best,urgency.indexOf(statusFor(entry)));
     }
+    for (const canvas of canvases) {
+      const place=placeOf(canvas);
+      if (place && inside.has(place) && canvas.aiEdit) best=Math.max(best,urgency.indexOf('reply'));
+    }
     return urgency[best];
   }
   const nameField=(depth:number,key:string,label:string,value:string,onChange:(value:string)=>void,onSubmit:()=>void,onCancel:()=>void,busy=false)=>
@@ -558,10 +573,10 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       if (!inside.length) rows.push(<p key={folder.id+'-empty'} className="wc-tree-empty" style={indent(depth+1)} data-drop-folder={folder.id}>
         No pages yet. Drag pages here.</p>);
     }
-    // Pages and canvases, newest first. Canvases sit at the top level for now.
+    // Pages and canvases, newest first.
     const files=[
       ...entries.filter(each=>placeOf(each)===parent).map(entry=>({entry,canvas:undefined,at:entry.importedAt})),
-      ...(parent===null ? canvases.map(canvas=>({canvas,entry:undefined,at:canvas.createdAt})) : []),
+      ...canvases.filter(each=>placeOf(each)===parent).map(canvas=>({canvas,entry:undefined,at:canvas.createdAt})),
     ].sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:0);
     for (const {entry,canvas} of files) {
       const id=(entry ?? canvas)!.id;
@@ -573,7 +588,8 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
         rows.push(<DocumentRow key={id} id={'library-canvas-'+id} title={canvas.title} kind="canvas" depth={depth} dropFolder={parent ?? ''}
           current={canvasId===id} autoFocus={renamed===id} menuOpen={menuId===id}
           status={canvasId===id && canvasSaving ? 'saving' : canvas.aiEdit ? 'reply' : 'none'}
-          onOpen={()=>{if (canvasId!==id) openCanvas(id);}} onMenu={anchor=>showCanvasMenu(canvas,anchor)}/>);
+          onOpen={()=>{if (canvasId!==id) openCanvas(id);}} onMenu={anchor=>showCanvasMenu(canvas,anchor)}
+          onDragStart={event=>startDrag(event,{type:'canvas',id})} onDragEnd={endDrag}/>);
       } else if (entry) rows.push(<DocumentRow key={entry.id} id={'library-source-'+entry.id} title={entry.title} kind={entry.kind} host={host(entry.source)}
         icon={icons.get(entry.source) ?? undefined} depth={depth} dropFolder={parent ?? ''}
         current={current?.id===entry.id && !canvasId} autoFocus={renamed===entry.id} menuOpen={menuId===entry.id}
@@ -585,7 +601,8 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   }
   function startDrag(event:React.DragEvent,item:Movable) {
     event.dataTransfer.effectAllowed='move';
-    event.dataTransfer.setData('text/plain',item.type==='page'?entries.find(each=>each.id===item.id)?.source ?? '':folders.find(each=>each.id===item.id)?.name ?? '');
+    event.dataTransfer.setData('text/plain',item.type==='page'?entries.find(each=>each.id===item.id)?.source ?? ''
+      : item.type==='canvas'?canvases.find(each=>each.id===item.id)?.title ?? '':folders.find(each=>each.id===item.id)?.name ?? '');
     setMenu(null);
     setDrag(item);
   }
@@ -684,9 +701,9 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       </div>
     </HoverDrawer>
     {menu?.move && (()=>{
-      const item:Movable=menu.entry ? {type:'page',id:menu.entry.id} : {type:'folder',id:menu.folder!.id};
-      const here=menu.entry ? placeOf(menu.entry) : menu.folder!.parent;
-      const name=menu.entry?.title ?? menu.folder!.name;
+      const item:Movable=menu.entry ? {type:'page',id:menu.entry.id} : menu.canvas ? {type:'canvas',id:menu.canvas.id} : {type:'folder',id:menu.folder!.id};
+      const here=menu.entry ? placeOf(menu.entry) : menu.canvas ? placeOf(menu.canvas) : menu.folder!.parent;
+      const name=menu.entry?.title ?? menu.canvas?.title ?? menu.folder!.name;
       const choice=(folder:string|null)=>{setMenu(null);void moveTo(item,folder);};
       return <Menu label={'Move '+name} className="app-menu app-move-menu" style={{left:menu.left,top:menu.top,maxHeight:innerHeight-menu.top-8}} header={<>
         <p className="wc-menu-title">Move to</p>
@@ -694,7 +711,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       </>}>
         <MenuItem disabled={here===null} onClick={()=>choice(null)}>
           Top level{here===null && <CheckIcon size="sm" className="wc-menu-check"/>}</MenuItem>
-        {places().filter(({folder})=>item.type==='page' || canMove(item,folder.id) && item.id!==folder.id).map(({folder,depth})=><MenuItem key={folder.id} icon={<FolderIcon/>} className="wc-menu-folder" style={indent(depth)}
+        {places().filter(({folder})=>item.type!=='folder' || canMove(item,folder.id) && item.id!==folder.id).map(({folder,depth})=><MenuItem key={folder.id} icon={<FolderIcon/>} className="wc-menu-folder" style={indent(depth)}
           disabled={here===folder.id}
           onClick={()=>choice(folder.id)}>{folder.name}{here===folder.id && <CheckIcon size="sm" className="wc-menu-check"/>}</MenuItem>)}
         <MenuDivider/>
@@ -711,7 +728,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       <MenuItem icon={<TrashIcon/>} danger detail="What it holds moves up a level" onClick={()=>{const folder=menu.folder!;setMenu(null);void deleteFolder(folder);}}>
         Remove folder</MenuItem>
     </Menu>}
-    {menu?.canvas && <Menu label={'Actions for '+menu.canvas.title} className="app-menu" style={{left:menu.left,top:menu.top}} header={<>
+    {menu?.canvas && !menu.move && <Menu label={'Actions for '+menu.canvas.title} className="app-menu" style={{left:menu.left,top:menu.top}} header={<>
       <p className="wc-menu-title">{menu.canvas.title}</p>
       <p>Canvas · Created {savedOn(menu.canvas.createdAt)}</p>
       {menu.canvas.aiEdit && <p>Edited by {menu.canvas.aiEdit.agent}</p>}
@@ -719,6 +736,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       <MenuItem icon={<LinkIcon/>} detail="Paste it to your AI assistant and ask for changes"
         onClick={()=>{void copy(canvasLink(menu.canvas!.id));setMenu(null);}}>Copy link for AI</MenuItem>
       <MenuItem icon={<PencilIcon/>} onClick={()=>{setRenaming({id:menu.canvas!.id,value:menu.canvas!.title});setMenu(null);}}>Rename</MenuItem>
+      <MenuItem icon={<MoveIcon/>} onClick={()=>setMenu({...menu,move:true})}>Move to…</MenuItem>
       <MenuDivider/>
       <MenuItem icon={<TrashIcon/>} danger onClick={()=>{setRemoveCanvasTarget(menu.canvas!);setMenu(null);}}>Delete canvas</MenuItem>
     </Menu>}

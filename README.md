@@ -18,7 +18,7 @@ Web Comments lets you save a webpage or PDF, comment on any passage, and get rep
 
 The top-right **Live page** opens the original URL, and **Share** copies the saved page's link. The bottom-right pill shows how many threads the page has and steps through them.
 
-Group pages into folders with the folder button next to **Import a link**. Drag a page onto a folder, or use **Move to…** in its ⋯ menu. Folders can hold folders. Click a folder to open or close it; a closed folder shows the most urgent status inside it. Removing a folder keeps what it held and moves it up a level.
+Group pages and canvases into folders with the folder button next to **Import a link**. Drag one onto a folder, or use **Move to…** in its ⋯ menu. Folders can hold folders. Click a folder to open or close it; a closed folder shows the most urgent status inside it. Removing a folder keeps what it held and moves it up a level.
 
 Each document in the drawer shows at most one status, with no numbers:
 

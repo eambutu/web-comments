@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 
 // Folders in the documents drawer: create, move by menu and by drag, nest, collapse,
-// rename, reload, and remove a folder while keeping what it held.
+// rename, reload, and remove a folder while keeping what it held. Canvases move the same way.
 // Set LIBRARY_SCREENSHOTS to a folder to save the design states.
-export async function verifyFolders(page) {
+export async function verifyFolders(page,canvases) {
+  const sketch={id:crypto.randomUUID(),title:'Street sketch',created_at:'2026-01-01T00:00:00Z',updated_at:'2026-01-01T00:00:00Z',
+    revision:1,ai_edited_by:'Claude',ai_edited_at:'2026-01-02T00:00:00Z',seen_at:null,folder_id:null};
+  canvases.set(sketch.id,sketch);
   const drawer=page.getByRole('navigation',{name:'My pages'});
   const tab=page.getByRole('button',{name:'My Pages'});
   const row=title=>drawer.locator('.wc-doc-row').filter({hasText:title});
@@ -29,6 +32,25 @@ export async function verifyFolders(page) {
   await drawer.getByLabel('New folder name').press('Enter');
   await folder('Research').waitFor();
   await drawer.getByText('No pages yet. Drag pages here.').waitFor();
+
+  // A canvas moves into a folder from its menu too. The closed folder shows its unseen AI edit.
+  await row('Street sketch').click({button:'right'});
+  await menu.getByRole('menuitem',{name:'Move to…'}).click();
+  await menu.getByRole('menuitem',{name:'Research'}).click();
+  await atDepth('Street sketch','1');
+  assert.equal(canvases.get(sketch.id).folder_id!==null,true);
+  await folder('Research').getByRole('button',{name:'Research',exact:true}).click();
+  await row('Street sketch').waitFor({state:'detached'});
+  await folder('Research').locator('.wc-status-reply').waitFor();
+  await folder('Research').getByRole('button',{name:'Research',exact:true}).click();
+  // Drag it back to the top level.
+  await row('Street sketch').dragTo(drawer.locator('.wc-tree'),{targetPosition:{x:120,y:(await drawer.locator('.wc-tree').boundingBox()).height-20}});
+  await atDepth('Street sketch','0');
+  assert.equal(canvases.get(sketch.id).folder_id,null);
+  canvases.delete(sketch.id);
+  await page.reload();
+  await showDrawer();
+  await folder('Research').waitFor();
 
   // Move to… from a document's menu.
   await row('Notebook').click({button:'right'});
