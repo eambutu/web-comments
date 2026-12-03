@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react';
 import { FloatingSurface, IconButton, StatusIndicator, type Status } from './components';
-import { MoreIcon } from './icons';
+import { MoreIcon, SidebarIcon } from './icons';
 
 // One document in the drawer: type icon, title, and a status that becomes ⋯ on hover.
-export function DocumentRow({title,kind,host,current=false,status,menuOpen=false,onOpen,onMenu,id,autoFocus=false}:{
-  title:string;kind:'html'|'pdf';host?:string;current?:boolean;status:Status;menuOpen?:boolean;
+export function DocumentRow({title,kind,host,icon,current=false,status,menuOpen=false,onOpen,onMenu,id,autoFocus=false}:{
+  title:string;kind:'html'|'pdf';host?:string;icon?:string;current?:boolean;status:Status;menuOpen?:boolean;
   onOpen:()=>void;onMenu:(anchor:HTMLElement)=>void;id?:string;autoFocus?:boolean;
 }) {
   const row=useRef<HTMLDivElement>(null);
+  // An icon the browser cannot decode falls back to the site's initial.
+  const [broken,setBroken]=useState(false);
+  useEffect(()=>setBroken(false),[icon]);
   useEffect(()=>{if (autoFocus) row.current?.querySelector<HTMLElement>('.wc-doc-open')?.focus({preventScroll:true});},[autoFocus]);
   const initial=(host?.replace(/^www\./,'')[0] ?? title.trim()[0] ?? '?').toUpperCase();
   return <div ref={row} className={'wc-doc-row'+(current?' wc-doc-row-current':'')+(status==='reply'?' wc-doc-row-unread':'')}
@@ -17,7 +20,9 @@ export function DocumentRow({title,kind,host,current=false,status,menuOpen=false
       if (event.key==='ContextMenu' || (event.shiftKey && event.key==='F10')) {event.preventDefault();onMenu(row.current!);}
     }}>
     <button type="button" id={id} className="wc-doc-open" aria-current={current?'page':undefined} onClick={onOpen} title={title}>
-      <span className={'wc-type-icon'+(kind==='pdf'?' wc-type-icon-pdf':'')} aria-hidden="true">{kind==='pdf'?'PDF':initial}</span>
+      {icon && kind!=='pdf' && !broken
+        ? <img className="wc-type-icon wc-site-icon" src={icon} alt="" onError={()=>setBroken(true)}/>
+        : <span className={'wc-type-icon'+(kind==='pdf'?' wc-type-icon-pdf':'')} aria-hidden="true">{kind==='pdf'?'PDF':initial}</span>}
       <span className="wc-doc-title">{title}</span>
     </button>
     <span className="wc-doc-status"><StatusIndicator state={status}/></span>
@@ -26,10 +31,12 @@ export function DocumentRow({title,kind,host,current=false,status,menuOpen=false
   </div>;
 }
 
-// A small tab on the left edge that opens a floating drawer on hover or focus. It overlays
-// the page and closes when the pointer leaves, unless a menu or field inside it is open.
-export function HoverDrawer({label,children,footer,keepOpen=false,open:forced,onOpenChange}:{
-  label:string;children:ReactNode;footer?:ReactNode;keepOpen?:boolean;open?:boolean;onOpenChange?:(open:boolean)=>void;
+// A labeled button in the top left that opens a floating drawer on hover, click or focus. The
+// drawer overlays the page and closes when the pointer leaves, unless a menu or field inside it
+// is open. The button's status shows activity in documents other than the open one.
+export function HoverDrawer({label,button='My Pages',status='none',children,footer,keepOpen=false,open:forced,onOpenChange}:{
+  label:string;button?:string;status?:Status;children:ReactNode;footer?:ReactNode;keepOpen?:boolean;open?:boolean;
+  onOpenChange?:(open:boolean)=>void;
 }) {
   const [shown,setShown]=useState(false);
   const open=forced ?? shown;
@@ -76,12 +83,12 @@ export function HoverDrawer({label,children,footer,keepOpen=false,open:forced,on
     };
   },[open]);
   return <>
-    {!open && <button type="button" id="wc-drawer-tab" className="wc-drawer-tab" aria-label={'Show '+label.toLowerCase()}
+    {!open && <button type="button" id="wc-drawer-tab" className="wc-drawer-tab" title={'Show '+label.toLowerCase()}
       aria-expanded="false" onPointerEnter={event=>{if (event.pointerType==='mouse') change(true);}} onFocus={event=>{
         if (returning.current) {returning.current=false;return;}
         byKeyboard.current=event.currentTarget.matches(':focus-visible');change(true);
       }} onClick={()=>change(true)}>
-      <span aria-hidden="true"/>
+      <SidebarIcon/><span className="wc-drawer-tab-label">{button}</span><StatusIndicator state={status}/>
     </button>}
     {open && <FloatingSurface as="nav" ref={nav} className="wc-drawer" aria-label={label}
       onPointerLeave={event=>{if (event.pointerType==='mouse' && !keep.current) change(false);}}

@@ -10,6 +10,7 @@ import { inspectVideos } from '../scripts/import-audit-report.mjs';
 import { verifySourceRemoval } from './library-removal-browser.mjs';
 
 const url=new URL('https://publication.example/research/story');
+const siteIcon='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGUlEQVR4nGPQq436TwlmGDVg1IBRA4aLAQA5aQQfHKGHugAAAABJRU5ErkJggg==';
 const source=`<html lang="en"><head><title>Field report</title>
 <link rel="stylesheet" href="/css/article.css"><script>document.title='Publisher script ran'</script></head>
 <body class="publication"><nav>Publisher navigation only</nav><article><h1>Field report</h1><p>First observations appear in the field notes.</p>
@@ -88,6 +89,11 @@ async function verify() {
         imports++;
         assert.deepEqual(req.postDataJSON(),{url:url.href});
         return json({...snapshotResponse,archiveDigest:heldDigest});
+      }
+      if (path==='/api/icons') {
+        // The first document's site has a favicon. The others fall back to their initials.
+        const {urls}=req.postDataJSON();
+        return json({icons:Object.fromEntries(urls.map(link=>[link,link===url.href?siteIcon:null]))});
       }
       if (path==='/api/import/archive') {
         heldStores++;

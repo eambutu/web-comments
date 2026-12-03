@@ -153,3 +153,37 @@ export async function saveLibrarySnapshot(db:SupabaseClient,owner:string,capture
   const saved:SavedArticle={page,contentHash,fingerprint,text:async()=>capture.text};
   return {page,snapshot:{...snapshot,saved,complete:capture.complete,note:capture.note}};
 }
+
+// Favicons for the drawer, keyed by page URL. Each browser keeps them for a week, so the
+// server is asked only about new documents. A missing icon (null) is asked again after a day.
+const iconKey='web-comments-icons';
+type StoredIcon={icon:string|null;at:number};
+function storedIcons():Record<string,StoredIcon> {
+  try { return JSON.parse(localStorage.getItem(iconKey) ?? '{}') ?? {}; } catch { return {}; }
+}
+export function cachedIcons(urls:string[]) {
+  const stored=storedIcons(),now=Date.now(),found=new Map<string,string|null>(),missing:string[]=[];
+  for (const url of new Set(urls)) {
+    const entry=stored[url];
+    if (entry && now-entry.at<(entry.icon?7:1)*86400000) found.set(url,entry.icon);
+    else missing.push(url);
+  }
+  return {found,missing};
+}
+export async function fetchIcons(db:SupabaseClient,urls:string[]) {
+  const {data:{session}}=await db.auth.getSession();
+  if (!session || !urls.length) return new Map<string,string|null>();
+  const response=await fetch('/api/icons',{method:'POST',
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify({urls})});
+  if (!response.ok) return new Map<string,string|null>();
+  const {icons}=await response.json() as {icons:Record<string,string|null>};
+  const result=new Map<string,string|null>();
+  const stored=storedIcons(),now=Date.now();
+  for (const url of urls) {
+    const icon=typeof icons[url]==='string' && icons[url]!.startsWith('data:image/') ? icons[url] : null;
+    result.set(url,icon);
+    stored[url]={icon,at:now};
+  }
+  try { localStorage.setItem(iconKey,JSON.stringify(stored)); } catch {}
+  return result;
+}

@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { createReviewServer } from './review';
 import { mcpAuthConfig, verifyMcpToken } from './mcp-auth';
 import { ImportAudit, ImportError, importDocument } from './import-document';
+import { siteIcon } from './site-icon';
 import { HeldArchives } from './held-archives';
 import { archivePath, archivePolicy, figurePolicy, videoPath } from '../shared/article-archive';
 import { upload } from '../shared/snapshot-storage';
@@ -152,6 +153,19 @@ app.post('/api/import', async (req,res) => {
     audit.timing.cpu=Math.round((used.user+used.system)/1000);
     logImport(input.data.url,outcome,Date.now()-started,audit);
   }
+});
+// Favicons for the documents drawer, as data URLs keyed by page URL (null when a site has none).
+app.post('/api/icons', async (req,res) => {
+  const account=await importer(req,res);
+  if (!account) return;
+  const input=z.object({urls:z.array(z.string().max(2048)).max(100)}).safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({error:'Send up to 100 page URLs.'});
+    return;
+  }
+  const urls=[...new Set(input.data.urls)];
+  const icons=await Promise.all(urls.map(url=>siteIcon(url)));
+  res.set('Cache-Control','private, no-store').json({icons:Object.fromEntries(urls.map((url,index)=>[url,icons[index]]))});
 });
 // Stores the layout the server kept from the import, under the name the browser computed
 // after rendering it. A 404 tells the browser to upload the layout itself.

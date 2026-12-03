@@ -213,11 +213,14 @@ function Drawer() {
   const [menu,setMenu]=useState(-1);
   const docs=useMemo(()=>statuses.slice(0,5).map(([state,name,kind,host],index)=>({state,name:index===4?'Notes on street trees':name,kind,host})),[]);
   return <div className="gallery-drawer-frame">
-    <HoverDrawer label="Your documents" open keepOpen footer={<button type="button" className="wc-drawer-import"><PlusIcon/>Import a link</button>}>
+    <HoverDrawer label="My pages" open keepOpen footer={<button type="button" className="wc-drawer-import"><PlusIcon/>Import a link</button>}>
       {docs.map((doc,index)=><DocumentRow key={index} title={doc.name} kind={doc.kind} host={doc.host} status={doc.state}
         current={index===2} menuOpen={menu===index} onOpen={()=>{}} onMenu={()=>setMenu(menu===index?-1:index)}/>)}
     </HoverDrawer>
-    <div className="gallery-drawer-tab"><HoverDrawer label="Your documents" open={false}>{null}</HoverDrawer></div>
+    <div className="gallery-drawer-tab">
+      <div><HoverDrawer label="My pages" open={false}>{null}</HoverDrawer></div>
+      <div><HoverDrawer label="My pages" status="reply" open={false}>{null}</HoverDrawer></div>
+    </div>
   </div>;
 }
 
