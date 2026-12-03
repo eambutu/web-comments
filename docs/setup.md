@@ -72,6 +72,7 @@ For a remote development project, use its API URL and publishable key in the sam
 | `RENDER_EXTERNAL_URL` | Build and server startup | Render supplies this automatically. The app uses it when `PUBLIC_ORIGIN` is empty. |
 | `PORT` | Server startup | The listening port. Defaults to `8787`. Render supplies its own value. |
 | `MCP_ENABLED` | Server startup | `true` turns on `/mcp` for AI assistants. Without it, `/mcp` answers `503`. |
+| `TLDRAW_LICENSE_KEY` | Browser, through `/config.json` | The tldraw SDK license key for canvases. Development on `localhost` works without one. On a hosted origin the canvas editor stops working without a key for that host (a free hobby license shows a "made with tldraw" mark). The key is checked in the browser, so it is public by design. |
 | `MCP_OAUTH_CLIENT_IDS` | Server startup | Optional comma-separated Supabase OAuth client IDs. When set, only these clients can use `/mcp`. Leave it empty to accept any client that registers with the Supabase OAuth server. The older `MCP_OAUTH_CLIENT_ID` still works and also turns `/mcp` on. |
 
 The build embeds the app origin into the extension. A build without an origin asks for the server address on first launch. If Chrome saved a previous server, choose **Change server** from the extension’s signed-out screen. `npm start` runs the existing build and expects environment variables from its caller. Use the `node --env-file` commands above when storing values in `.env`.

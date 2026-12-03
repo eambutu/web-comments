@@ -20,5 +20,7 @@ export const PencilIcon=(props:IconProps)=><Svg {...props}><path d="M4 20h4L19 9
 export const RefreshIcon=(props:IconProps)=><Svg {...props}><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></Svg>;
 export const TrashIcon=(props:IconProps)=><Svg {...props}><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></Svg>;
 export const SidebarIcon=(props:IconProps)=><Svg {...props}><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M9.5 5v14"/></Svg>;
+// A shape-and-stroke mark for canvases.
+export const CanvasIcon=(props:IconProps)=><Svg {...props}><rect x="3.5" y="3.5" width="8" height="8" rx="1.5"/><circle cx="16.5" cy="16.5" r="4"/><path d="M14 6.5c2-2 4.5-1.5 5.5.5M5 19c2-3 4-3 6-1"/></Svg>;
 export const PlusIcon=(props:IconProps)=><Svg {...props}><path d="M12 5v14M5 12h14"/></Svg>;
 export const MoreIcon=(props:IconProps)=><Svg {...props} fill><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></Svg>;
