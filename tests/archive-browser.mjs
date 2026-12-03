@@ -72,7 +72,7 @@ async function verify() {
     await page.addInitScript(session=>localStorage.setItem('sb-127-auth-token',JSON.stringify(session)),{
       access_token:token,refresh_token:'fixture',token_type:'bearer',expires_at:exp,expires_in:3600,user,
     });
-    const storage=new Map(),library=new Map(),folders=new Map(),threads=[],messages=[],outside=[],saved=[];
+    const storage=new Map(),library=new Map(),folders=new Map(),canvases=new Map(),threads=[],messages=[],outside=[],saved=[];
     const {videoFiles=[],...snapshotResponse}=snapshot;
     const attachments=new Map(videoFiles.map(({video,body})=>[owner+'/media/'+video.digest+'.mp4',body]));
     let row;
@@ -183,6 +183,19 @@ async function verify() {
         }
         return json(target?[library.get(target)].filter(Boolean):[...library.values()]);
       }
+      if (path==='/rest/v1/wc_canvases') {
+        const target=address.searchParams.get('id')?.slice(3);
+        if (req.method()==='PATCH') {
+          assert.equal(address.searchParams.get('owner'),'eq.'+owner);
+          const canvas=canvases.get(target);
+          if (!canvas) return json([]);
+          const change=req.postDataJSON();
+          if (change.folder_id && !folders.has(change.folder_id)) return json({code:'23503',message:'foreign key violation'},409);
+          Object.assign(canvas,change);
+          return json([{id:target}]);
+        }
+        return json([...canvases.values()]);
+      }
       if (path==='/rest/v1/wc_folders') {
         const target=address.searchParams.get('id')?.slice(3);
         if (req.method()==='POST') {
@@ -204,7 +217,7 @@ async function verify() {
       if (path==='/rest/v1/rpc/wc_remove_folder') {
         const {folder:target}=req.postDataJSON();
         const folder=folders.get(target);
-        for (const entry of library.values()) if (entry.folder_id===target) entry.folder_id=folder.parent_id;
+        for (const entry of [...library.values(),...canvases.values()]) if (entry.folder_id===target) entry.folder_id=folder.parent_id;
         for (const other of folders.values()) if (other.parent_id===target) other.parent_id=folder.parent_id;
         folders.delete(target);
         return json(null);
@@ -387,7 +400,7 @@ async function verify() {
       entry.wc_pages.source_url=new URL(title,url).href;
       library.set(entry.page_id,entry);
     }
-    await verifyFolders(page);
+    await verifyFolders(page,canvases);
     console.log('Verified folders in the documents drawer: create, move, drag, nest, collapse, rename and remove');
     await verifySourceRemoval(page,url.href);
     console.log('Verified the documents drawer: rename, menu and removal with mouse, touch and keyboard');

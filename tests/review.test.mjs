@@ -82,6 +82,7 @@ before(async () => {
   await client.exec(await readFile(new URL('../supabase/migrations/20261203131007_web_comments_summaries.sql',import.meta.url),'utf8'));
   await client.exec(await readFile(new URL('../supabase/migrations/20261203140000_web_comments_folders.sql',import.meta.url),'utf8'));
   await client.exec(await readFile(new URL('../supabase/migrations/20261203215756_web_comments_canvases.sql',import.meta.url),'utf8'));
+  await client.exec(await readFile(new URL('../supabase/migrations/20261203230000_web_comments_canvas_folders.sql',import.meta.url),'utf8'));
   await client.query('insert into auth.users(id) values($1),($2)',[owner,other]);
 });
 after(async () => { await client.close(); });
@@ -215,6 +216,9 @@ test('a person groups their documents into folders, and removing a folder keeps 
     await assert.rejects(db.query(folder,['  padded ',null]));
     await assert.rejects(db.query('update wc_folders set parent_id=$2 where id=$1',[outer.id,inner.id]),/inside itself/);
     assert.equal((await db.query(move,[page.page_id,inner.id])).rows[0].folder_id,inner.id);
+    const {rows:[{canvas}]}=await db.query("select wc_create_canvas('Sketch') as canvas");
+    const moveCanvas='update wc_canvases set folder_id=$2 where id=$1 returning folder_id';
+    assert.equal((await db.query(moveCanvas,[canvas,inner.id])).rows[0].folder_id,inner.id);
 
     await client.query("select set_config('test.jwt',$1,false)",['{"client_id":"test"}']);
     await assert.rejects(db.query(folder,['From an agent',null]),/row-level security/);
@@ -228,11 +232,14 @@ test('a person groups their documents into folders, and removing a folder keeps 
     await assert.rejects(db.query('select wc_remove_folder($1)',[outer.id]),/Folder not found/);
     await account(owner);
     await assert.rejects(db.query(move,[page.page_id,theirs.id]),/foreign key/);
+    await assert.rejects(db.query(moveCanvas,[canvas,theirs.id]),/foreign key/);
 
     await db.query('select wc_remove_folder($1)',[outer.id]);
     assert.equal((await db.query('select parent_id from wc_folders where id=$1',[inner.id])).rows[0].parent_id,null);
     await db.query('select wc_remove_folder($1)',[inner.id]);
     assert.equal((await db.query('select folder_id from wc_library where page_id=$1',[page.page_id])).rows[0].folder_id,null);
+    assert.equal((await db.query('select folder_id from wc_canvases where id=$1',[canvas])).rows[0].folder_id,null);
+    await db.query('delete from wc_canvases where id=$1',[canvas]);
     assert.equal((await db.query('select * from wc_folders')).rowCount,0);
   } finally {
     await client.exec("reset role; select set_config('test.jwt','{}',false)");
