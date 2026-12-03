@@ -96,6 +96,7 @@ async function verify() {
     const [tab,drawer,actions]=await Promise.all(['.app-tabs','.wc-drawer-tab','.app-actions'].map(box));
     for (const control of [tab,drawer,actions]) assert.ok(control.top>=bar.top && control.bottom<=bar.bottom,'controls sit inside the bar');
     assert.ok(drawer.right<=tab.left && tab.right<=actions.left,'My Pages, the tabs and ⋯ do not overlap');
+    for (const control of [tab,actions]) assert.deepEqual([control.top,control.height],[drawer.top,drawer.height],'top bar controls share one height');
     await shot('1-top-bar');
 
     // Live page and Share live in the ⋯ menu.

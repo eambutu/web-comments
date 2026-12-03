@@ -145,7 +145,9 @@ html, body { margin:0; height:100%; background:var(--wc-surface); color:var(--wc
   /* The tabs sit beside the ⋯ button, so they never run into My Pages on narrow phones. */
   .app-tabs { top:calc((var(--wc-topbar-height) - var(--wc-drawer-tab-height)) / 2); left:auto;
     right:calc(var(--wc-float-gap) + var(--wc-drawer-tab-height) + var(--wc-space-3)); transform:none; box-shadow:none; }
-  .app-tabs .wc-tab { padding:var(--wc-space-3) var(--wc-space-5); }
+  /* My Pages, the tabs and ⋯ share one height, so they line up in the bar. */
+  .app-tabs { box-sizing:border-box; height:var(--wc-drawer-tab-height); }
+  .app-tabs .wc-tab { height:100%; padding:0 var(--wc-space-5); }
   .app-summary-column { padding-top:var(--wc-space-10); padding-left:var(--wc-space-8); padding-right:var(--wc-space-8); }
   .app-summary-empty { margin-top:12vh; }
   /* Import notes sit above the threads pill instead of under it. */
