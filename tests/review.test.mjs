@@ -78,7 +78,7 @@ before(async () => {
   await client.exec(await readFile(new URL('../supabase/migrations/20261128013054_remove_library_source.sql',import.meta.url),'utf8'));
   await client.exec(await readFile(new URL('../supabase/migrations/20261201060000_web_comments_ai_requests.sql',import.meta.url),'utf8'));
   await client.exec(await readFile(new URL('../supabase/migrations/20261201120000_web_comments_library_title.sql',import.meta.url),'utf8'));
-  await client.exec(await readFile(new URL('../supabase/migrations/20261203020000_web_comments_summaries.sql',import.meta.url),'utf8'));
+  await client.exec(await readFile(new URL('../supabase/migrations/20261203131007_web_comments_summaries.sql',import.meta.url),'utf8'));
   await client.query('insert into auth.users(id) values($1),($2)',[owner,other]);
 });
 after(async () => { await client.close(); });
