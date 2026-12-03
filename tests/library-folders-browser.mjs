@@ -39,9 +39,18 @@ export async function verifyFolders(page) {
   await menu.waitFor({state:'detached'});
   await atDepth('Notebook','1');
 
-  // Drag a document onto the folder.
+  // Drag a document onto the folder with step-by-step mouse moves: the folder lights up while hovered.
   await showDrawer();
-  await row('Appendix').dragTo(folder('Research'));
+  const from=await row('Appendix').boundingBox(),to=await folder('Research').boundingBox();
+  await page.mouse.move(from.x+60,from.y+from.height/2);
+  await page.mouse.down();
+  for (let step=1; step<=8; step++) {
+    await page.mouse.move(from.x+60,from.y+from.height/2+(to.y-from.y)*step/8);
+    await page.waitForTimeout(30);
+  }
+  await folder('Research').and(drawer.locator('[data-drop]')).waitFor();
+  if (shots) await page.screenshot({path:shots+'/folders-dragging.png'});
+  await page.mouse.up();
   await atDepth('Appendix','1');
   assert.equal(await drawer.count(),1,'the drawer stays open after a drop');
 

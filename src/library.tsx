@@ -464,6 +464,13 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
     setMenu(null);
     setDrag(item);
   }
+  // Both dragenter and dragover must accept the drop, or Chrome never treats the row as a drop target.
+  function hoverDrop(event:React.DragEvent) {
+    const place=dropTarget(event);
+    if (place===null) {setDropOn(null);return;}
+    event.preventDefault();event.dataTransfer.dropEffect='move';
+    setDropOn(place);
+  }
   function endDrag() {setDrag(null);setDropOn(null);}
   function dropTarget(event:React.DragEvent) {
     const place=(event.target as Element).closest?.('[data-drop-folder]')?.getAttribute('data-drop-folder') ?? '';
@@ -511,12 +518,7 @@ function Workspace({db,owner,origin}:{db:SupabaseClient;owner:string;origin:stri
       <button type="button" className="app-sign-out" onClick={()=>void db.auth.signOut()}>Sign out</button>
     </>}>
       <div className="wc-tree" data-drop={dropOn==='' || undefined}
-        onDragOver={event=>{
-          const place=dropTarget(event);
-          if (place===null) {setDropOn(null);return;}
-          event.preventDefault();event.dataTransfer.dropEffect='move';
-          setDropOn(place);
-        }}
+        onDragEnter={hoverDrop} onDragOver={hoverDrop}
         onDragLeave={event=>{if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropOn(null);}}
         onDrop={event=>{
           const place=dropTarget(event);
