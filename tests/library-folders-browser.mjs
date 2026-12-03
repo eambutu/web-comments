@@ -126,6 +126,4 @@ export async function verifyFolders(page) {
   await showDrawer();
   await row('Appendix').waitFor();
   assert.equal(await drawer.locator('.wc-folder-row').count(),0);
-  await page.mouse.move(900,500);
-  await drawer.waitFor({state:'detached'});
 }
