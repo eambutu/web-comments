@@ -50,7 +50,9 @@ app.get('/healthz', async (_req,res) => {
 });
 app.get('/config.json', (_req,res) => {
   res.set('Cache-Control','no-store');
-  res.json({supabaseUrl,publishableKey,origin,mcpEnabled:mcpAuth.enabled,mcpClientIds:mcpAuth.allowedClients});
+  // The tldraw license key is checked in the browser against this site's host, so it is public by design.
+  res.json({supabaseUrl,publishableKey,origin,mcpEnabled:mcpAuth.enabled,mcpClientIds:mcpAuth.allowedClients,
+    tldrawLicenseKey:process.env.TLDRAW_LICENSE_KEY || undefined});
 });
 // Keep older clients able to sign into accounts created with usernames.
 app.post('/auth/username-login', async (req,res) => {
@@ -231,12 +233,23 @@ app.get('/figure-frame',(_req,res)=>{
 app.get('/downloads/chrome-extension.zip', (_req,res) => {
   res.download(fileURLToPath(new URL('./web/chrome-extension.zip',import.meta.url)),'web-comments-chrome-extension.zip');
 });
+// A canvas link an assistant can read with get_canvas, and a person opens in the library.
+app.get('/c/:id', (req,res) => {
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(req.params.id)) { res.status(404).end(); return; }
+  res.redirect(302,'/library?canvas='+req.params.id.toLowerCase());
+});
 app.get(['/oauth/consent','/library','/playground','/signup','/sign-in','/extension/sign-in','/p/:id','/'], (req,res) => {
   if (/\/(?:sign-in|signup)\/?$/.test(req.path)) res.set('Cache-Control','no-store');
   const realtime = supabaseUrl.replace(/^http(s?):/, 'ws$1:');
   const path=req.path.replace(/\/$/,'');
-  const images=path==='/library'?"img-src data:; frame-src 'self'; ":'';
-  res.set('Content-Security-Policy', `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; worker-src 'self'; ${images} connect-src ${supabaseUrl} ${realtime} 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`);
+  // The library also hosts the tldraw canvas: its icons are files, and exports draw through blob URLs.
+  const images=path==='/library'?"img-src data: blob: 'self'; frame-src 'self'; ":'';
+  // The canvas editor (tldraw) adds <style> elements, such as its license watermark, and style
+  // attributes in rich text, so the library allows inline styles. Scripts stay same-origin only.
+  const styles=path==='/library'?"style-src 'self' 'unsafe-inline'":"style-src 'self'";
+  // Canvas pictures embed the editor's fonts as data URLs.
+  const fonts=path==='/library'?"font-src 'self' data:":"font-src 'self'";
+  res.set('Content-Security-Policy', `default-src 'none'; script-src 'self'; ${styles}; ${fonts}; worker-src 'self'; ${images} connect-src ${supabaseUrl} ${realtime} 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`);
   res.set('Referrer-Policy','no-referrer');
   const page=path==='/library'?'library.html':path==='/playground'?'playground.html':'index.html';
   res.sendFile(fileURLToPath(new URL('./web/'+page,import.meta.url)));

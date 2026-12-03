@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { listCanvases, getCanvas, editCanvas, canvasReference } from '../dist/canvas.js';
 import { createReviewServer, referenceId, resolvePage, readContent, readComments, postReply as postReplyAs, postSummary, acknowledgeThreads, listPending } from '../dist/review.js';
 const postReply = (db,review,comment,body) => postReplyAs(db,review,comment,body,{agent:'Claude'});
 
@@ -79,6 +80,7 @@ before(async () => {
   await client.exec(await readFile(new URL('../supabase/migrations/20261201060000_web_comments_ai_requests.sql',import.meta.url),'utf8'));
   await client.exec(await readFile(new URL('../supabase/migrations/20261201120000_web_comments_library_title.sql',import.meta.url),'utf8'));
   await client.exec(await readFile(new URL('../supabase/migrations/20261203131007_web_comments_summaries.sql',import.meta.url),'utf8'));
+  await client.exec(await readFile(new URL('../supabase/migrations/20261203150000_web_comments_canvases.sql',import.meta.url),'utf8'));
   await client.query('insert into auth.users(id) values($1),($2)',[owner,other]);
 });
 after(async () => { await client.close(); });
@@ -509,4 +511,81 @@ test('sharing a page asks for a summary first, and comments on the summary go to
   // An empty prompt restores the default.
   await asOwner(()=>db.query('select wc_set_summary_prompt($1)',['']));
   assert.match((await resolvePage(first,page.page_id)).summary.prompt,/key points/);
+});
+
+test('a canvas saves by revision, and an assistant can read, draw on and create canvases over MCP',async () => {
+  const doc = {store:{'document:document':{id:'document:document',typeName:'document',gridSize:10,name:'',meta:{}}},schema:{schemaVersion:2,sequences:{}}};
+  const {canvas,second} = await asOwner(async ()=>{
+    const {rows:[{canvas}]} = await db.query("select wc_create_canvas('Plan') as canvas");
+    const {rows:[{revision}]} = await db.query('select wc_save_canvas($1,$2,0) as revision',[canvas,JSON.stringify(doc)]);
+    assert.equal(revision,1);
+    // A save from an older revision is refused, so the browser merges first.
+    await assert.rejects(db.query('select wc_save_canvas($1,$2,0)',[canvas,JSON.stringify(doc)]),/Canvas changed/);
+    await assert.rejects(db.query('update wc_canvases set revision=9'),/permission denied/);
+    const {rows:[{canvas:second}]} = await db.query("select wc_create_canvas(null) as canvas");
+    return {canvas,second};
+  });
+  // Browser RPCs refuse assistant sessions, and assistant RPCs refuse browser sessions.
+  await assert.rejects(reviewClient(owner,true).rpc('wc_save_canvas',{canvas,document:JSON.stringify(doc),base_revision:1}).then(r=>{if (r.error) throw r.error;}),/signed-in account/);
+  await assert.rejects(reviewClient(owner,false).rpc('wc_review_read_canvas',{p_canvas:canvas}).then(r=>{if (r.error) throw r.error;}),/OAuth session/);
+
+  const listed = await listCanvases(first,origin);
+  assert.deepEqual(listed.canvases.map(item=>item.title).sort(),['Plan','Untitled canvas']);
+  assert.equal(listed.canvases.find(item=>item.canvas_id===canvas).link,origin+'/c/'+canvas);
+  assert.equal(canvasReference(origin+'/c/'+canvas,origin),canvas);
+  assert.equal(canvasReference(origin+'/library?canvas='+canvas,origin),canvas);
+  assert.throws(()=>canvasReference('https://elsewhere.example/c/'+canvas,origin),/canvas link/);
+
+  const edited = await editCanvas(first,origin,canvas,[
+    {_type:'create',shape:{_type:'rectangle',shapeId:'idea',x:0,y:0,w:200,h:100,text:'Idea'}},
+    {_type:'create',shape:{_type:'ellipse',shapeId:'ship',x:400,y:0,w:200,h:100,text:'Ship'}},
+    {_type:'create',shape:{_type:'arrow',shapeId:'flow',x1:200,y1:50,x2:400,y2:50,fromId:'idea',toId:'ship'}},
+  ],'Claude');
+  assert.equal(edited.revision,2);
+  assert.equal(edited.created,3);
+  const read = await getCanvas(first,origin,canvas);
+  assert.equal(read.image,null);
+  assert.match(read.result.image,/not opened/);
+  assert.deepEqual(read.result.shapes.map(shape=>shape.shapeId),['idea','ship','flow']);
+  assert.equal(read.result.shapes[2].toId,'ship');
+  // An invalid action leaves the canvas as it was.
+  await assert.rejects(editCanvas(first,origin,canvas,[{_type:'delete',shapeId:'idea'},{_type:'update',shape:{shapeId:'missing',text:'x'}}],'Claude'),/Action 2 \(update\)/);
+  assert.equal((await getCanvas(first,origin,canvas)).result.revision,2);
+  // The drawer learns which assistant drew, until the person opens the canvas.
+  await asOwner(async ()=>{
+    const {rows:[row]} = await db.query('select ai_edited_by, ai_edited_at > coalesce(seen_at,\'-infinity\') as unseen from wc_canvases where id=$1',[canvas]);
+    assert.deepEqual(row,{ai_edited_by:'Claude',unseen:true});
+    await db.query('select wc_mark_canvas_seen($1)',[canvas]);
+    await db.query('select wc_set_canvas_preview($1,$2,2)',[canvas,'data:image/png;base64,iVBORw0KGgo=']);
+  });
+  const pictured = await getCanvas(first,origin,canvas);
+  assert.deepEqual(pictured.image,{mimeType:'image/png',data:'iVBORw0KGgo='});
+  assert.match(pictured.result.image,/current canvas/);
+
+  // Another account sees none of it.
+  assert.deepEqual((await listCanvases(secondAccount,origin)).canvases,[]);
+  await assert.rejects(getCanvas(secondAccount,origin,canvas),/Canvas not found/);
+  await assert.rejects(editCanvas(secondAccount,origin,second,[{_type:'delete',shapeId:'x'}],'Claude'),/Canvas not found/);
+
+  // The MCP tools: create a new canvas with shapes, then read it back with its tool.
+  const server = createReviewServer(first,origin);
+  const mcp = new Client({name:'canvas-test',version:'1.0.0'});
+  const [clientSide,serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  try {
+    await mcp.connect(clientSide);
+    assert.match(mcp.getInstructions(),/\/c\/ link/);
+    const created = JSON.parse((await mcp.callTool({name:'create_canvas',arguments:{title:'Roadmap',agent:'ChatGPT',
+      actions:[{_type:'create',shape:{_type:'note',shapeId:'q1',x:0,y:0,text:'Q1'}}]}})).content[0].text);
+    assert.equal(created.revision,1);
+    const result = await mcp.callTool({name:'get_canvas',arguments:{canvas:created.link}});
+    assert.equal(JSON.parse(result.content[0].text).shapes[0].text,'Q1');
+    const failed = await mcp.callTool({name:'edit_canvas',arguments:{canvas:created.link,agent:'ChatGPT',
+      actions:[{_type:'create',shape:{_type:'note',shapeId:'q1',x:0,y:0}}]}});
+    assert.equal(failed.isError,true);
+    assert.match(JSON.parse(failed.content[0].text).error,/already used/);
+  } finally {
+    await mcp.close();
+    await server.close();
+  }
 });
