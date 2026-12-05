@@ -9,6 +9,7 @@ import { articleSnapshots } from '../dist/import-document.js';
 import { inspectVideos } from '../scripts/import-audit-report.mjs';
 import { verifySourceRemoval } from './library-removal-browser.mjs';
 import { verifyFolders } from './library-folders-browser.mjs';
+import { verifyImportSwitch } from './library-import-browser.mjs';
 
 const url=new URL('https://publication.example/research/story');
 const siteIcon='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGUlEQVR4nGPQq436TwlmGDVg1IBRA4aLAQA5aQQfHKGHugAAAABJRU5ErkJggg==';
@@ -80,6 +81,16 @@ async function verify() {
     const heldJson=JSON.stringify(snapshotResponse.archive);
     const heldDigest=createHash('sha256').update(heldJson).digest('hex');
     let imports=0,downloads=0,videoDownloads=0,archiveUploads=0,heldStores=0;
+    // Imports and page loads that a test holds until it releases them.
+    let importGate=null;
+    const rowGates=new Map();
+    const holdable=()=>{
+      let settle;
+      const gate={result:new Promise(resolve=>{settle=resolve;})};
+      gate.release=()=>settle(null);
+      gate.fail=message=>settle(message);
+      return gate;
+    };
     await page.routeWebSocket('**/realtime/v1/websocket*',()=>{});
     // Exercise the built Library and Supabase client against local API responses.
     await page.route('**/*',async route=>{
@@ -89,6 +100,11 @@ async function verify() {
       if (path==='/api/import') {
         imports++;
         assert.deepEqual(req.postDataJSON(),{url:url.href});
+        if (importGate) {
+          const gate=importGate;importGate=null;
+          const problem=await gate.result;
+          if (problem) return json({error:problem},502);
+        }
         return json({...snapshotResponse,archiveDigest:heldDigest});
       }
       if (path==='/api/icons') {
@@ -181,6 +197,7 @@ async function verify() {
           library.delete(target);
           return route.fulfill({status:204});
         }
+        if (target && rowGates.has(target)) {const gate=rowGates.get(target);rowGates.delete(target);await gate.result;}
         return json(target?[library.get(target)].filter(Boolean):[...library.values()]);
       }
       if (path==='/rest/v1/wc_folders') {
@@ -391,6 +408,19 @@ async function verify() {
     console.log('Verified folders in the documents drawer: create, move, drag, nest, collapse, rename and remove');
     await verifySourceRemoval(page,url.href);
     console.log('Verified the documents drawer: rename, menu and removal with mouse, touch and keyboard');
+    await verifyImportSwitch(page,{sourceUrl:url.href,sourceId:id,
+      holdImport:()=>(importGate=holdable()),
+      holdRow:target=>{const gate=holdable();rowGates.set(target,gate);return gate;},
+      addEntry:title=>{
+        const entry=structuredClone(row);
+        entry.page_id=randomUUID();
+        entry.wc_versions.title=title;
+        entry.wc_pages.source_url=new URL(title,url).href;
+        library.set(entry.page_id,entry);
+        return entry.page_id;
+      },
+      removeEntry:target=>library.delete(target)});
+    console.log('Verified that importing switches to the page, with placeholders while it imports or opens');
   } finally {
     await browser?.close();
     service.kill();

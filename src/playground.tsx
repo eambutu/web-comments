@@ -6,7 +6,7 @@ import { PageComments } from './page-comments';
 import { sampleComments } from './sample-comments';
 import {
   Avatar, CheckCircleIcon, DocumentRow, FolderPlusIcon, FolderRow, MoveIcon, ExternalIcon, GhostReply, HoverDrawer, IconButton, InlineInput, LinkIcon, Menu, MenuDivider,
-  MenuItem, MoreIcon, OpenIcon, PencilIcon, PillButton, PillGroup, PillLink, PlusIcon, RefreshIcon, SelectionBar, StatusIndicator,
+  MenuItem, MoreIcon, OpenIcon, PagePlaceholder, PencilIcon, PillButton, PillGroup, PillLink, PlusIcon, RefreshIcon, SelectionBar, StatusIndicator,
   SparkleIcon, ThreadCard, ThreadList, ThreadMarker, TrashIcon, CloseIcon, ArrowUpIcon, BubbleIcon, type CardMessage, type Status,
 } from './ui';
 import '@fontsource-variable/inter';
@@ -117,6 +117,14 @@ function Gallery() {
         name:'You',body:'Try the crossing on Elm Street.',replies:0,time:'Nov 28'},
     ]}/></div></Specimen>
     <Specimen name="HoverDrawer" id="gallery-drawer"><Drawer/></Specimen>
+    <Specimen name="PagePlaceholder" id="gallery-placeholder">
+      <div className="gallery-placeholders">
+        <PagePlaceholder state="importing" title="publication.example" host="publication.example"/>
+        <PagePlaceholder state="failed" title="publication.example" host="publication.example" message="The page took too long to respond."
+          action={<PillButton variant="filled" icon={<RefreshIcon/>}>Try again</PillButton>}/>
+        <PagePlaceholder state="opening" title="A field guide to urban shade" host="example.org"/>
+      </div>
+    </Specimen>
   </section>;
 }
 

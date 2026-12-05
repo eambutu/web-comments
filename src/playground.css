@@ -23,6 +23,7 @@ body { margin:0; background:var(--wc-surface-page); color:var(--wc-text); font:v
 .gallery-row { display:flex; align-items:center; flex-wrap:wrap; gap:var(--wc-space-8); }
 .gallery-row figure { display:grid; justify-items:center; gap:var(--wc-space-3); margin:0; }
 figcaption { font-size:var(--wc-text-sm); color:var(--wc-text-secondary); }
+.gallery-placeholders { display:flex; align-items:flex-start; flex-wrap:wrap; gap:var(--wc-space-8); }
 .gallery-stack { display:grid; gap:var(--wc-space-6); max-width:var(--wc-card-width); }
 .gallery-swatches { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:var(--wc-space-8); }
 .gallery-swatches h4 { margin:0 0 var(--wc-space-4); font-size:var(--wc-text-md); }
