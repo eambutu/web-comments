@@ -512,7 +512,7 @@ test('arXiv HTML papers keep layered stylesheets and their <object> SVG figures,
   const source='<html><head><link rel="stylesheet" href="/static/papers.css"></head><body><article class="ltx_document">'+
     '<h1 class="ltx_title">Not All Language Model Features Are One-Dimensionally Linear</h1><p>Paper text.</p>'+
     '<figure id="S3.F2"><object type="image/svg+xml" data="2405.14860v3/large.svg" id="S3.F2.g1" class="ltx_graphics" style="width:39.748em;height:14.454em" width="528" height="192"></object></figure>'+
-    '<figure id="S4.F3"><object type="image/svg+xml" data="2405.14860v3/probe.svg" id="S4.F3.g1" width="528" height="192"></object></figure>'+
+    '<figure id="S4.F3"><object type="image/svg+xml" data="2405.14860v3/probe.svg" id="S4.F3.g1" style="width:39.748em;height:14.454em" width="528" height="192"></object></figure>'+
     '<figure id="S5.F4"><object data="2405.14860v3/small.svg" id="S5.F4.g1"></object></figure>'+
     '<object type="application/x-shockwave-flash" data="2405.14860v3/movie.swf"></object></article></body></html>';
   const audit=new ImportAudit();
@@ -531,7 +531,8 @@ test('arXiv HTML papers keep layered stylesheets and their <object> SVG figures,
   const pngOf=id=>Buffer.from(image(id).getAttribute('src').replace(/^data:image\/png;base64,/,''),'base64');
   const drawn=pngOf('S3.F2.g1');
   assert.ok(drawn.subarray(0,8).equals(png.subarray(0,8)));
-  assert.equal(drawn.readUInt32BE(16),1600);
+  // Twice the width the page lays the figure out at (39.748em).
+  assert.equal(drawn.readUInt32BE(16),Math.floor(2*39.748*16));
   assert.ok(drawn.length<200000);
   // A local file path in an href never reaches the drawing.
   assert.ok(pngOf('S4.F3.g1').equals(drawn));

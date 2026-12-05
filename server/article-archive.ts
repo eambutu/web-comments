@@ -36,6 +36,14 @@ function fontMime(bytes:Buffer) {
 
 // Preserve the publisher's DOM and CSS. The archive frame enforces its own CSP and
 // sanitizes this representation again, including when it comes from private Storage.
+// The width an image is laid out at, in CSS pixels, when its markup says so.
+function cssWidth(image:Element) {
+  const style=image.getAttribute('style')?.match(/(?:^|;)\s*width\s*:\s*([\d.]+)(px|r?em)\s*(?:;|$|!)/i);
+  if (style) return Number(style[1])*(style[2].toLowerCase()==='px'?1:16) || undefined;
+  const attribute=image.getAttribute('width')?.trim();
+  return attribute && /^\d+(?:\.\d+)?(?:px)?$/.test(attribute)?parseFloat(attribute) || undefined:undefined;
+}
+
 export async function bundleArticle(source:string,address:URL,load:LoadAsset,audit?:ImportAudit) {
   function failed(code:string,detail:string) {
     if (audit) audit.errors.archive={code,detail};
@@ -149,7 +157,8 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
   let names:{tags:Set<string>;classes:Set<string>;ids:Set<string>;attributes:Set<string>;elements:number}|undefined;
   function indexNames() {
     const index={tags:new Set<string>(),classes:new Set<string>(),ids:new Set<string>(),attributes:new Set<string>(),elements:0};
-    for (const element of document.querySelectorAll('*')) {
+    const walker=document.createTreeWalker(document.documentElement,1);
+    for (let element=walker.currentNode as Element|null;element;element=walker.nextNode() as Element|null) {
       index.elements++;
       index.tags.add(element.localName.toLowerCase());
       for (const {name,value} of Array.from(element.attributes)) {
@@ -205,9 +214,10 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
   function matched(selector:string) {
     let result=matches.get(selector);
     if (result===undefined) {
-      const host=selector.replace(/(?<!\\)::?(?:before|after|first-line|first-letter|marker|placeholder|selection|backdrop)\b/gi,'')
-        .replace(/(?<!\\)::?[\w-]+(?:\([^)]*\))?/g,match=>/^:(?:not|is|where|has)\(/i.test(match)?match:'').trim() || '*';
-      try { result=possible(selector) && (names!.elements>5000 || !!document.querySelector(host)); } catch { result=true; }
+      // Only the names are checked, never a full selector query: compiling and running
+      // one query per selector cost a third of a second on OpenAI's sheet, and keeping
+      // a rule that matches nothing never changes the page.
+      try { result=possible(selector); } catch { result=true; }
       matches.set(selector,result);
     }
     return result;
@@ -256,7 +266,7 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
     const family=faceFamily(face);
     return !usedFamilies || !family || usedFamilies.has(family);
   }
-  async function dataUrl(raw:string,baseUrl:URL,kind:'font'|'image',context:string,htmlImage=false,deferred?:(()=>void)[]) {
+  async function dataUrl(raw:string,baseUrl:URL,kind:'font'|'image',context:string,htmlImage=false,deferred?:(()=>void)[],displayWidth?:number) {
     // Existing inline data is already offline. Keep only static resource types here.
     if ((kind==='image' && /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[\da-z+/=\s]+$/i.test(raw)) ||
         (kind==='font' && /^data:font\/(?:woff2?|[ot]tf);base64,[\da-z+/=\s]+$/i.test(raw))) {
@@ -295,7 +305,7 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
       const markup=svg?.localName==='svg'?inlineSvg(svg):null;
       if (markup) { bytes=markup;mime='image/svg+xml'; }
       else if (bytes.length>maxInlineSvgBytes || svg?.localName==='svg') {
-        const png=await rasterizeSvg(bytes);
+        const png=await rasterizeSvg(bytes,displayWidth);
         if (png) { bytes=png;mime='image/png';drawn=true; }
       }
     }
@@ -421,20 +431,29 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
 
   // Pages whose layout and figures come from their own scripts: render what those
   // scripts would have added, while the script elements are still present.
+  let scriptOutput=false;
   for (const [applies,render] of [[isDistill,renderDistill],[isCircuits,renderCircuits]] as const) {
     if (!applies(document)) continue;
+    scriptOutput=true;
     const result=await render(document,base,(url,kind)=>request(url,kind).pending);
     for (const {url,what} of result.missing) {
       missing.add(url);
       audit?.record('archive','data',url,what,'missing','unavailable','The page script would have loaded this file.');
     }
   }
-  if (renderSidenotes(document)) audit?.record('archive','media','sidenote script','body','saved','rendered-sidenotes','Placed the footnotes in the margin as the page script does.');
-  if (renderAutoMath(document)) audit?.record('archive','media','KaTeX auto-render','body','saved','rendered-math','Typeset the TeX that the page script renders in the browser.');
+  if (renderSidenotes(document)) {
+    scriptOutput=true;
+    audit?.record('archive','media','sidenote script','body','saved','rendered-sidenotes','Placed the footnotes in the margin as the page script does.');
+  }
+  if (renderAutoMath(document)) {
+    scriptOutput=true;
+    audit?.record('archive','media','KaTeX auto-render','body','saved','rendered-math','Typeset the TeX that the page script renders in the browser.');
+  }
   const rendered=documentTooComplex(document);
   if (rendered) return failed('element-limit',rendered);
   // Rendered figures and lists count toward the archive like the source markup.
-  const markupBytes=Math.max(source.length,document.documentElement.outerHTML.length);
+  // Serializing a large page only to measure it is costly, so measure only after rendering.
+  const markupBytes=scriptOutput?Math.max(source.length,document.documentElement.outerHTML.length):source.length;
 
   // LaTeXML (arXiv HTML) and other generators embed SVG and raster figures with
   // <object>. An image object shows nothing interactive: keep it as an image.
@@ -505,10 +524,19 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
   const players=prepareVideos(document,base,address);
   // Capture plain text before inlining binary assets. The library stores it in the
   // HTML column and shows it if the saved layout cannot be displayed.
-  const body=document.body.cloneNode(true) as HTMLElement;
-  body.querySelectorAll('style,svg,template,[hidden]').forEach(node=>node.remove());
+  // Set the skipped elements aside and put them back, rather than copying the body:
+  // copying a page with 50000 elements costs a quarter of a second of CPU.
+  const body=document.body as HTMLElement;
+  // Matches come in document order, so a nested match follows its outermost match.
+  const skipped:{node:Element;parent:Node;next:Node|null}[]=[];
+  for (const node of body.querySelectorAll('style,svg,template,[hidden]')) {
+    if (!skipped.at(-1)?.node.contains(node)) skipped.push({node,parent:node.parentNode!,next:node.nextSibling});
+  }
+  for (const {node} of skipped) node.remove();
   const text=body.innerText.trim();
-  if (!text && !body.querySelector('img,video')) return failed('empty-layout','No article text, image or video remained.');
+  const hasMedia=!!body.querySelector('img,video');
+  for (const {node,parent,next} of skipped.reverse()) parent.insertBefore(node,next);
+  if (!text && !hasMedia) return failed('empty-layout','No article text, image or video remained.');
   const textFallback=plainArticleHtml(text);
   const loadVideo=prefetchVideos(players,load);
   const images=new Map<Element,string>();
@@ -530,9 +558,10 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
       audit.record('archive','image','inline SVG',assetContext(element),'saved','inline-svg','Kept vector markup for frame sanitization.');
       auditSvgReferences(audit,'archive',element,base);
     }
-  }
-  for (const element of document.querySelectorAll('*')) {
     for (const {name} of Array.from(element.attributes)) {
+      // A <source> keeps its srcset until a later <img> in its <picture> has read it.
+      // Sources are removed before saving.
+      if (name==='srcset' && element.localName==='source') continue;
       if (/^on/i.test(name) || ['target','ping','download','autofocus','contenteditable','srcdoc','srcset','action','formaction','manifest','background','nonce','integrity'].includes(name)) {
         element.removeAttribute(name);
       }
@@ -593,7 +622,7 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
     // Apply the byte budget in DOM order even when downloads finish out of order.
     for (const [image,raw] of batch) {
       const attribute=image.localName==='video'?'poster':image.localName==='image'?'href':'src';
-      const data=await dataUrl(raw,base,'image',audit?assetContext(image):'',image.localName==='img');
+      const data=await dataUrl(raw,base,'image',audit?assetContext(image):'',image.localName==='img',undefined,cssWidth(image));
       image.removeAttribute('xlink:href');
       image.removeAttribute('loading');
       if (data) image.setAttribute(attribute,data);
