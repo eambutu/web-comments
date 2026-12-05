@@ -24,6 +24,10 @@ html, body { margin:0; height:100%; background:var(--wc-surface); color:var(--wc
   padding:var(--wc-space-4) var(--wc-space-4) var(--wc-space-4) var(--wc-space-7); color:var(--wc-danger); font-size:var(--wc-text-md); }
 .app-error { margin:0; color:var(--wc-danger); font-size:var(--wc-text-sm); }
 
+.app-loading { position:absolute; inset:0; display:grid; place-items:center; padding:var(--wc-space-8); overflow:auto;
+  background:var(--wc-surface-page); }
+/* An import that finished while another page is open is laid out unseen so it can be saved. */
+.app-page.app-page-background { z-index:-1; opacity:0; pointer-events:none; }
 .app-empty, .app-welcome { position:absolute; inset:0; display:grid; place-items:center; padding:var(--wc-space-8); overflow:auto;
   background:var(--wc-surface-page); }
 .app-empty-card, .app-welcome-card { display:grid; gap:var(--wc-space-6); width:min(440px,100%); padding:var(--wc-space-10); }

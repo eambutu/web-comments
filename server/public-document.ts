@@ -3,7 +3,7 @@ import { Agent as HttpAgent, request as httpRequest, type IncomingMessage } from
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import ipaddr from 'ipaddr.js';
-import { maxArticleImageBytes } from './article-image';
+import { maxArticleImageBytes, maxInlineSvgBytes, maxRasterSvgBytes } from './article-image';
 import { maxArticleVideoBytes, maxArticleVideos, maxVideoBytes } from '../shared/article-archive';
 import type { AssetKind, Failure, ImportAudit } from './import-audit';
 
@@ -174,7 +174,7 @@ export function assetSizeLimit(kind:AssetKind,type:string) {
       (kind==='font' && !/^(font\/|application\/(?:font|x-font|octet-stream|vnd\.ms-fontobject))/.test(type))) {
     throw new ImportError('Unsupported '+kind+' content type: '+(type || '(none)')+'.',422,'unsupported-content-type');
   }
-  return kind==='image'?maxArticleImageBytes:kind==='style'?maxStylesheetBytes:1024*1024;
+  return kind==='image'?(type==='image/svg+xml'?maxRasterSvgBytes:maxArticleImageBytes):kind==='style'?maxStylesheetBytes:1024*1024;
 }
 
 // Like a browser's per-host connection pool, cap parallel asset downloads to each
@@ -218,6 +218,9 @@ export function budgetAssets(load:LoadAsset,signal:AbortSignal,audit?:ImportAudi
   }
   const assets=pool(16*1024*1024,240,'The 16 MiB shared download budget was exhausted.');
   const videos=pool(maxArticleVideoBytes,maxArticleVideos,'The 32 MiB MP4 download budget was exhausted.');
+  // Large SVG figures are drawn to small PNGs before they are saved, so they draw on a
+  // budget of their own instead of crowding out the page's other images and fonts.
+  const vectors=pool(64*1024*1024,0,'The 64 MiB SVG figure download budget was exhausted.');
   return async (url,kind)=>{
     const group=kind==='video'?videos:assets;
     const deadline=kind==='video'?videoSignal():signal;
@@ -239,9 +242,10 @@ export function budgetAssets(load:LoadAsset,signal:AbortSignal,audit?:ImportAudi
       item=group.accounted.then(async ()=>{
         const asset=await pending;
         if (!asset) return null;
-        group.total+=asset.body.length;
-        if (group.total<=group.bytes) return asset;
-        audit?.downloadFailed(kind,url,budget);
+        const counted=kind==='image' && asset.contentType==='image/svg+xml' && asset.body.length>maxInlineSvgBytes?vectors:group;
+        counted.total+=asset.body.length;
+        if (counted.total<=counted.bytes) return asset;
+        audit?.downloadFailed(kind,url,counted===vectors?{code:'download-byte-limit',detail:vectors.detail}:budget);
         return null;
       });
       group.accounted=item.then(()=>{});

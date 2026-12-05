@@ -16,7 +16,7 @@ import type { Capture } from './model';
 import { PageComments } from './page-comments';
 import { SummaryView } from './summary-view';
 import {
-  CanvasIcon, CheckIcon, DocumentRow, ExternalIcon, FolderIcon, FolderPlusIcon, FolderRow, HoverDrawer, MoveIcon, InlineInput, LinkIcon, Menu, MenuDivider, MenuItem, OpenIcon, PencilIcon, PillButton,
+  CanvasIcon, CheckIcon, DocumentRow, ExternalIcon, PagePlaceholder, FolderIcon, FolderPlusIcon, FolderRow, HoverDrawer, MoveIcon, InlineInput, LinkIcon, Menu, MenuDivider, MenuItem, OpenIcon, PencilIcon, PillButton,
   PillGroup, PillLink, PlusIcon, RefreshIcon, TrashIcon, CloseIcon, IconButton, MoreIcon, SparkleIcon, ViewTabs, type Status,
 } from './ui';
 import '@fontsource-variable/inter';
@@ -56,7 +56,11 @@ function LibraryApp() {
 }
 
 type OpenDocument = {key:string;snapshot:Snapshot;entry?:Entry};
-type Saving = {key:string;title:string;source:string;kind:Entry['kind'];id?:string};
+// An import in progress. snapshot arrives once the server has fetched the page; the browser then saves what it shows.
+type Saving = {key:string;title:string;source:string;kind:Entry['kind'];id?:string;snapshot?:Snapshot};
+// What the main area shows while there is no document on screen: an import or a saved page on its way, or an import that failed.
+type Waiting = {job:string;entry?:undefined;failed?:undefined}|{entry:Entry;job?:undefined;failed?:undefined}
+  |{failed:{source:string;message:string;existing?:Entry};job?:undefined;entry?:undefined};
 // The ⋯ menu of a document or a folder. move shows the list of places to move it to.
 type MenuState = {top:number;left:number;move?:boolean} & ({entry:Entry;folder?:undefined;canvas?:undefined}
   |{folder:Folder;entry?:undefined;canvas?:undefined}|{canvas:CanvasEntry;entry?:undefined;folder?:undefined});
@@ -199,6 +203,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   const [saving,setSaving]=useState<Saving[]>([]);
   const [open,setOpen]=useState<OpenDocument|null>(null);
   const [page,setPage]=useState<ReadyPage|null>(null);
+  const [waiting,setWaiting]=useState<Waiting|null>(null);
   const [loading,setLoading]=useState(true);
   const [status,setStatus]=useState('');
   const [menu,setMenu]=useState<MenuState|null>(null);
@@ -256,7 +261,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   function openCanvas(id:string) {
     operation.current++;
     setStatus('');
-    setOpen(null);setPage(null);setCanvasId(id);
+    setOpen(null);setPage(null);setWaiting(null);setCanvasId(id);
     setCanvases(items=>items.map(item=>item.id===id?{...item,aiEdit:null}:item));
     history.replaceState(null,'','/library?canvas='+encodeURIComponent(id));
   }
@@ -299,19 +304,32 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
     setOpenFolders(known=>{const next=new Set(known);if (!next.delete(id)) next.add(id);return next;});
   }
 
+  // The main area switches at once: a placeholder shows until the saved page has loaded.
   async function openEntry(entry:Entry,list?:Folder[]) {
     reveal(entry.folder,list);
+    const job=saving.find(item=>item.id===entry.id);
+    if (job) {showJob(job);return;}
     const current=++operation.current;
     setStatus('');
+    setOpen(null);setPage(null);setCanvasId(null);setWaiting({entry});
+    address(entry.id);
     try {
       const snapshot=await loadSnapshot(db,entry.id);
       if (current!==operation.current) return;
-      setPage(null);setCanvasId(null);
+      setWaiting(null);
       setOpen({key:crypto.randomUUID(),snapshot,entry});
-      address(entry.id);
     } catch (error) {
-      if (current===operation.current) setStatus(errorText(error));
+      if (current===operation.current) {setWaiting(null);setStatus(errorText(error));}
     }
+  }
+  // Shows an import: its page once the server has fetched it, a placeholder until then.
+  function showJob(job:Saving) {
+    operation.current++;
+    setStatus('');
+    setPage(null);setCanvasId(null);
+    if (job.snapshot) {setWaiting(null);setOpen({key:job.key,snapshot:job.snapshot});}
+    else {setOpen(null);setWaiting({job:job.key});}
+    address(job.id);
   }
   useEffect(()=>{
     let live=true;
@@ -337,47 +355,63 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
     return ()=>{live=false;operation.current++;};
   },[db,owner]);
 
-  // Importing shows a Saving row at once, then opens the page and saves what it shows.
+  // Importing switches to the new page at once: a Saving row and a placeholder show while the server
+  // fetches it, then the page opens and the browser saves what it shows. If another page is open by
+  // then, the import is saved in the background (see BackgroundImport) and its row stays in the drawer.
   async function startImport(link:string,existing?:Entry) {
     const job:Saving={key:crypto.randomUUID(),title:existing?.title ?? host(link),source:link,kind:existing?.kind ?? 'html',id:existing?.id};
     setSaving(items=>[job,...items]);
     setImportError('');
-    const current=++operation.current;
+    showJob(job);
     try {
       const snapshot=await fetchSnapshot(db,link);
-      if (current!==operation.current) throw Error('Another document was opened first. Import the link again to save it.');
-      setPage(null);setCanvasId(null);
-      setOpen({key:job.key,snapshot});
+      setSaving(items=>items.map(item=>item.key===job.key?{...item,snapshot}:item));
+      if (shownJob.current===job.key) {
+        setWaiting(null);
+        setOpen({key:job.key,snapshot});
+      }
     } catch (error) {
       setSaving(items=>items.filter(item=>item.key!==job.key));
-      setImportError(errorText(error));
+      const message=errorText(error);
+      setImportError(message);
+      if (shownJob.current===job.key) setWaiting({failed:{source:link,message,existing}});
       if (!existing) {setImporting(true);setUrl(link);}
     }
   }
   const pending=open && !open.entry ? open : null;
+  // The import the main area shows, if any, for imports that finish while another page is open.
+  const shownJob=useRef<string|null>(null);
+  shownJob.current=pending?.key ?? waiting?.job ?? null;
+  // Adds a saved import to the library. The page stays on screen if it is the one shown.
+  function imported(key:string,capture:Capture,saved:{page_id:string},snapshot:Snapshot) {
+    const item:Entry={id:saved.page_id,source:capture.url,title:capture.title,capturedTitle:capture.title,kind:capture.kind,
+      importedAt:new Date().toISOString(),complete:capture.complete};
+    setEntries(items=>{
+      const existing=items.find(entry=>entry.id===item.id);
+      const next={...item,title:existing && existing.title!==existing.capturedTitle?existing.title:item.title,folder:existing?.folder ?? null};
+      return [next,...items.filter(entry=>entry.id!==item.id)];
+    });
+    setSaving(items=>items.filter(job=>job.key!==key));
+    if (shownJob.current===key) {
+      setOpen(shown=>shown?.key===key?{...shown,entry:item,snapshot}:shown);
+      address(item.id);
+    }
+    refreshActivity();
+  }
+  function importFailed(key:string,error:unknown) {
+    const job=saving.find(item=>item.key===key);
+    setSaving(items=>items.filter(item=>item.key!==key));
+    setImportError(errorText(error));
+    if (shownJob.current!==key) setStatus('Could not save '+(job?.title ?? 'the import')+'. '+errorText(error));
+  }
   useEffect(()=>{
     if (!page || !pending) return;
     let live=true;
     void (async()=>{
       const capture=await page.capture();
       const {page:saved,snapshot}=await saveLibrarySnapshot(db,owner,capture,pending.snapshot);
-      if (!live) return;
-      const item:Entry={id:saved.page_id,source:capture.url,title:capture.title,capturedTitle:capture.title,kind:capture.kind,
-        importedAt:new Date().toISOString(),complete:capture.complete};
-      setEntries(items=>{
-        const existing=items.find(entry=>entry.id===item.id);
-        const next={...item,title:existing && existing.title!==existing.capturedTitle?existing.title:item.title,folder:existing?.folder ?? null};
-        return [next,...items.filter(entry=>entry.id!==item.id)];
-      });
-      setOpen({...pending,entry:item,snapshot});
-      setSaving(items=>items.filter(job=>job.key!==pending.key));
-      address(item.id);
-      refreshActivity();
-    })().catch(error=>{
-      if (!live) return;
-      setSaving(items=>items.filter(job=>job.key!==pending.key));
-      setImportError(errorText(error));
-    });
+      if (live) imported(pending.key,capture,saved,snapshot);
+    })().catch(error=>{if (live) importFailed(pending.key,error);});
     return ()=>{live=false;};
   },[page,pending,db,owner,refreshActivity]);
 
@@ -389,7 +423,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
     setRemoveTarget(null);
     if (open?.entry?.id===entry.id) {
       operation.current++;
-      setOpen(null);setPage(null);address();
+      setOpen(null);setPage(null);setWaiting(null);address();
       const next=rest[index] ?? rest[index-1];
       if (next) void openEntry(next);
     }
@@ -576,6 +610,8 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   const savingIds=new Set(saving.flatMap(job=>job.id ?? []));
   const newRows=saving.filter(job=>!job.id || !entries.some(entry=>entry.id===job.id));
   const current=open?.entry;
+  // The document the main area is on, including one still loading or importing.
+  const showing=current?.id ?? waiting?.entry?.id ?? saving.find(job=>job.key===shownJob.current)?.id;
   // The closed drawer's button points to work elsewhere: a new reply in another document, or a save in progress.
   const drawerStatus:Status=entries.some(entry=>entry.id!==current?.id && activity.get(entry.id)?.unseenReply)
     || canvases.some(canvas=>canvas.id!==canvasId && canvas.aiEdit) ? 'reply'
@@ -653,9 +689,9 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
           onOpen={()=>{if (canvasId!==id) openCanvas(id);}} onMenu={anchor=>showCanvasMenu(canvas,anchor)}/>);
       } else if (entry) rows.push(<DocumentRow key={entry.id} id={'library-source-'+entry.id} title={entry.title} kind={entry.kind} host={host(entry.source)}
         icon={icons.get(entry.source) ?? undefined} depth={depth} dropFolder={parent ?? ''}
-        current={current?.id===entry.id && !canvasId} autoFocus={renamed===entry.id} menuOpen={menuId===entry.id}
+        current={showing===entry.id && !canvasId} autoFocus={renamed===entry.id} menuOpen={menuId===entry.id}
         status={statusFor(entry)}
-        onOpen={()=>{if (current?.id!==entry.id || canvasId) void openEntry(entry);}} onMenu={anchor=>showMenu({entry},anchor)}
+        onOpen={()=>{if (showing!==entry.id || canvasId) void openEntry(entry);}} onMenu={anchor=>showMenu({entry},anchor)}
         onDragStart={event=>startDrag(event,{type:'page',id:entry.id})} onDragEnd={endDrag}/>);
     }
     return rows;
@@ -699,6 +735,16 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
           : <PdfView key={open.key} snapshot={open.snapshot} onReady={setPage} onFailure={message=>{
             setStatus(message);setSaving(items=>items.filter(job=>job.key!==open.key));
           }}/>
+        : waiting
+        ? <section className="app-loading">{waiting.failed
+          ? <PagePlaceholder state="failed" title={waiting.failed.existing?.title ?? host(waiting.failed.source)} host={host(waiting.failed.source)}
+            message={waiting.failed.message} action={<PillButton variant="filled" icon={<RefreshIcon/>} onClick={()=>{
+              const {source,existing}=waiting.failed!;setImporting(false);setUrl('');void startImport(source,existing);
+            }}>Try again</PillButton>}/>
+          : waiting.entry
+          ? <PagePlaceholder state="opening" title={waiting.entry.title} host={waiting.entry.kind==='pdf'?'PDF':host(waiting.entry.source)}/>
+          : (job=>job && <PagePlaceholder state="importing" title={job.title} host={host(job.source)}/>)(saving.find(item=>item.key===waiting.job))}
+        </section>
         : !loading && !entries.length && !saving.length && !canvases.length && <section className="app-empty">
           <div className="wc-surface app-empty-card">
             <h1>Import a public article or PDF</h1>
@@ -711,6 +757,8 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
           </div>
         </section>}
     </main>
+    {saving.filter(job=>job.snapshot && job.key!==shownJob.current).map(job=><BackgroundImport key={job.key} job={job} db={db} owner={owner}
+      onSaved={(capture,saved,snapshot)=>imported(job.key,capture,saved,snapshot)} onFailed={error=>importFailed(job.key,error)}/>)}
     {current && view==='summary' && <SummaryView key={current.id} db={db} owner={owner} page={current.id} title={current.title}
       source={open!.snapshot.source} shareLink={shareLink(current.id)} comments={comments} onCopy={text=>void copy(text)} onError={setStatus} topInset={topControls}/>}
     {current && <ViewTabs label="View" className="app-tabs" value={view} onChange={showView} options={[
@@ -755,8 +803,9 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
           if (drag && place!==null) void moveTo(drag,place || null);
           endDrag();
         }}>
-        {newRows.map(job=><DocumentRow key={job.key} title={job.title} kind={job.kind} host={host(job.source)} status="saving"
-          onOpen={()=>{}} onMenu={()=>{}}/>)}
+        {newRows.map(job=><DocumentRow key={job.key} id={'library-import-'+job.key} title={job.title} kind={job.kind} host={host(job.source)}
+          status="saving" current={shownJob.current===job.key && !canvasId}
+          onOpen={()=>{if (shownJob.current!==job.key || canvasId) showJob(job);}} onMenu={()=>{}}/>)}
         {level(null,0)}
         {!entries.length && !canvases.length && !newRows.length && !folders.length && !creating && !loading
           && <p className="wc-drawer-empty">Imported documents and canvases appear here.</p>}
@@ -820,6 +869,32 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       onRemove={()=>removeSource(removeTarget)}/>}
     {removeCanvasTarget && <RemoveSourceDialog entry={removeCanvasTarget} detail="The drawing is deleted for good."
       onCancel={()=>setRemoveCanvasTarget(null)} onRemove={()=>deleteCanvas(removeCanvasTarget)}/>}
+  </div>;
+}
+
+// An import that finished while another page was open. Its page is laid out unseen, so the browser
+// can save what it shows, and its row turns into a saved document.
+function BackgroundImport({job,db,owner,onSaved,onFailed}:{job:Saving;db:SupabaseClient;owner:string;
+  onSaved:(capture:Capture,saved:{page_id:string},snapshot:Snapshot)=>void;onFailed:(error:unknown)=>void;
+}) {
+  const [page,setPage]=useState<ReadyPage|null>(null);
+  const done=useRef({onSaved,onFailed});
+  done.current={onSaved,onFailed};
+  const snapshot=job.snapshot!;
+  useEffect(()=>{
+    if (!page) return;
+    let live=true;
+    void (async()=>{
+      const capture=await page.capture();
+      const {page:saved,snapshot:stored}=await saveLibrarySnapshot(db,owner,capture,snapshot);
+      if (live) done.current.onSaved(capture,saved,stored);
+    })().catch(error=>{if (live) done.current.onFailed(error);});
+    return ()=>{live=false;};
+  },[page,snapshot,db,owner]);
+  return <div className="app-page app-page-background" aria-hidden="true" inert>
+    {snapshot.kind==='html'
+      ? <ArticleView snapshot={snapshot} onReady={setPage}/>
+      : <PdfView snapshot={snapshot} onReady={setPage} onFailure={message=>done.current.onFailed(Error(message))}/>}
   </div>;
 }
 

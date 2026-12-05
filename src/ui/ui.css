@@ -44,6 +44,20 @@
 @keyframes wc-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion:reduce) { .wc-spinner { animation-duration:2.4s; } }
 
+/* Page placeholder: an import or a saved page on its way */
+.wc-placeholder { margin:0; }
+.wc-placeholder-opening { display:flex; align-items:center; gap:var(--wc-space-3); max-width:100%; color:var(--wc-text-secondary); font-size:var(--wc-text-md); }
+.wc-placeholder-opening > span:last-child { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.wc-placeholder-name { color:var(--wc-text); font-weight:var(--wc-weight-medium); }
+.wc-placeholder-importing, .wc-placeholder-failed { display:grid; gap:var(--wc-space-3); width:min(400px,100%); box-sizing:border-box; padding:var(--wc-space-9); }
+.wc-placeholder p { margin:0; }
+.wc-placeholder-state { display:flex; align-items:center; gap:var(--wc-space-3); color:var(--wc-text-secondary); font-size:var(--wc-text-sm);
+  font-weight:var(--wc-weight-medium); }
+.wc-placeholder-title { font-size:var(--wc-text-lg); font-weight:var(--wc-weight-semibold); line-height:var(--wc-leading-tight); overflow-wrap:anywhere; }
+.wc-placeholder-host { color:var(--wc-text-secondary); font-size:var(--wc-text-md); }
+.wc-placeholder .wc-placeholder-note { margin-top:var(--wc-space-2); color:var(--wc-text-secondary); font-size:var(--wc-text-md); overflow-wrap:anywhere; }
+.wc-placeholder .wc-pill { justify-self:start; margin-top:var(--wc-space-3); }
+
 /* Avatars */
 .wc-avatar { display:grid; place-items:center; flex:none; width:var(--wc-avatar-size); height:var(--wc-avatar-size); border-radius:50%;
   background:var(--wc-avatar); color:var(--wc-text); font:var(--wc-weight-semibold) 10.5px/1 var(--wc-font); }

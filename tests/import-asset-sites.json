@@ -111,5 +111,25 @@
       {"selector": "#fig6"},
       {"selector": "#ss"}
     ]
+  },
+  {
+    "url": "https://arxiv.org/html/2405.14860v3",
+    "headings": ["Not All Language Model Features Are One-Dimensionally Linear", "1 Introduction", "References"],
+    "selectors": [
+      {"selector": "math", "min": 200},
+      {"selector": "figure.ltx_figure img", "min": 18},
+      {"selector": "table.ltx_equation", "min": 3},
+      {"selector": "#S5\\.T1 table", "min": 1},
+      {"selector": "#bib li.ltx_bibitem", "min": 50}
+    ],
+    "visual": [
+      {"selector": "h1"},
+      {"selector": "#S1\\.F1"},
+      {"selector": "#S3\\.SS1"},
+      {"selector": "#S5\\.T1"},
+      {"selector": "#S5\\.F6"},
+      {"selector": "#bib"},
+      {"selector": "#A2"}
+    ]
   }
 ]

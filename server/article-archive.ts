@@ -1,9 +1,9 @@
 import { parseHTML } from 'linkedom';
-import postcss, { type AtRule, type Declaration } from 'postcss';
+import postcss, { type AtRule, type ChildNode, type Declaration } from 'postcss';
 import valueParser from 'postcss-value-parser';
 import { maxArchiveBytes, type ArticleArchive } from '../shared/article-archive';
 import { plainArticleHtml } from '../shared/article-text';
-import { documentTooComplex, inlineSvg, rasterMime } from './article-image';
+import { documentTooComplex, inlineSvg, maxInlineSvgBytes, maxRasterSvgBytes, rasterMime, rasterizeSvg } from './article-image';
 import { describeFailure, maxStylesheetBytes, type AssetKind, type LoadAsset, type ArticleAsset } from './public-document';
 import { assetContext, assetSource, auditSvgReferences, mediaSource, type ImportAudit } from './import-audit';
 import { captureVideos, prefetchVideos, prepareVideos } from './archive-video';
@@ -289,20 +289,26 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
     }
     let bytes=asset.body;
     let mime=kind==='image'?rasterMime(bytes):bytes.length>=4?fontMime(bytes):null;
-    if (!mime && kind==='image' && asset.contentType==='image/svg+xml' && bytes.length<=480000) {
-      const svg=parseHTML(bytes.toString('utf8')).document.documentElement;
-      const staticSvg=svg?.localName==='svg' && inlineSvg(svg);
-      if (staticSvg) { bytes=staticSvg;mime='image/svg+xml'; }
+    let drawn=false;
+    if (!mime && kind==='image' && asset.contentType==='image/svg+xml' && bytes.length<=maxRasterSvgBytes) {
+      const svg=bytes.length<=maxInlineSvgBytes?parseHTML(bytes.toString('utf8')).document.documentElement:null;
+      const markup=svg?.localName==='svg'?inlineSvg(svg):null;
+      if (markup) { bytes=markup;mime='image/svg+xml'; }
+      else if (bytes.length>maxInlineSvgBytes || svg?.localName==='svg') {
+        const png=await rasterizeSvg(bytes);
+        if (png) { bytes=png;mime='image/png';drawn=true; }
+      }
     }
     const size=4*Math.ceil(bytes.length/3);
     if (!mime || encodedBytes+size>maxArchiveBytes-markupBytes) {
       deferMissing(deferred,url.href);
       deferRecord(deferred,'archive',kind,url.href,context,'missing',mime?'archive-bytes':'unsupported-bytes',
-        mime?'Embedding this asset would exceed the 12 MiB archive budget.':'The bytes did not match a supported static '+kind+' (SVG limit 480000 bytes).');
+        mime?'Embedding this asset would exceed the 12 MiB archive budget.':'The bytes did not match a supported static '+kind+' (SVG limit '+maxRasterSvgBytes+' bytes).');
       return null;
     }
     encodedBytes+=size;
-    audit?.record('archive',kind,url.href,context,'saved',htmlImage?'embedded-image':'embedded','Embedded as '+mime+'.');
+    audit?.record('archive',kind,url.href,context,'saved',htmlImage?'embedded-image':'embedded',
+      drawn?'Drew the '+asset.body.length+'-byte SVG as a PNG.':'Embedded as '+mime+'.');
     return 'data:'+mime+';base64,'+bytes.toString('base64');
   }
 
@@ -343,6 +349,34 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
     } else declaration.value=value.toString();
   }
 
+  // `@import url layer(name) supports(test) media` keeps its cascade layer, support
+  // test and media query once inlined: wrap the rules in the matching at-rules.
+  function importWrappers(conditions:valueParser.Node[],nodes:ChildNode[]):ChildNode[] {
+    let rest=conditions.filter(node=>node.type!=='space' && node.type!=='comment');
+    let layer:string|undefined;
+    let supports:string|undefined;
+    const first=rest[0];
+    if (first && /^layer$/i.test(first.value) && (first.type==='word' || first.type==='function')) {
+      layer=first.type==='function'?valueParser.stringify(first.nodes).trim():'';
+      rest=rest.slice(1);
+    }
+    const next=rest[0];
+    if (next?.type==='function' && /^supports$/i.test(next.value)) {
+      const test=valueParser.stringify(next.nodes).trim();
+      supports=/^\(|^(?:not|selector|font-tech|font-format)\b/i.test(test)?test:'('+test+')';
+    }
+    const start=conditions.findIndex(node=>node===(supports?next:layer!==undefined?first:undefined));
+    const media=valueParser.stringify(conditions.slice(start+1)).trim();
+    let wrapped=nodes;
+    for (const [name,params] of [['media',media],['supports',supports],['layer',layer]] as const) {
+      if (params===undefined || name!=='layer' && !params) continue;
+      const wrapper=postcss.atRule({name,params});
+      wrapper.append(wrapped);
+      wrapped=[wrapper];
+    }
+    return wrapped;
+  }
+
   async function sheet(css:string,baseUrl:URL,ancestors:Set<string>,sourceName:string,context:string):Promise<string> {
     if (css.length>maxStylesheetBytes) {
       missing.add(baseUrl.href);
@@ -368,13 +402,8 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
         const asset=await resource(url,'style');
         if (asset) {
           const nested=await sheet(asset.body.toString('utf8'),asset.url,new Set([...ancestors,url.href]),url.href,baseUrl.href+' · @import');
-          const media=valueParser.stringify(parsed.slice(1)).trim();
           if (nested) {
-            if (media) {
-              const wrapper=postcss.atRule({name:'media',params:media});
-              wrapper.append(postcss.parse(nested).nodes);
-              rule.replaceWith(wrapper);
-            } else rule.replaceWith(...postcss.parse(nested).nodes);
+            rule.replaceWith(...importWrappers(parsed.slice(1),postcss.parse(nested).nodes));
             continue;
           }
         } else audit?.record('archive','style',url.href,baseUrl.href+' · @import','missing','unavailable','No stylesheet was downloaded.');
@@ -407,6 +436,21 @@ export async function bundleArticle(source:string,address:URL,load:LoadAsset,aud
   // Rendered figures and lists count toward the archive like the source markup.
   const markupBytes=Math.max(source.length,document.documentElement.outerHTML.length);
 
+  // LaTeXML (arXiv HTML) and other generators embed SVG and raster figures with
+  // <object>. An image object shows nothing interactive: keep it as an image.
+  for (const object of document.querySelectorAll('object[data]')) {
+    const type=object.getAttribute('type')?.toLowerCase().trim() ?? '';
+    const data=object.getAttribute('data')!;
+    const extension=webUrl(data,base)?.pathname.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase() ?? '';
+    if (!(type?type.startsWith('image/'):/^(?:svg|png|jpe?g|gif|webp|avif)$/.test(extension))) continue;
+    const image=document.createElement('img');
+    for (const attr of ['style','class','id','width','height','title']) {
+      if (object.hasAttribute(attr)) image.setAttribute(attr,object.getAttribute(attr)!);
+    }
+    image.setAttribute('src',data);
+    image.setAttribute('alt',object.getAttribute('aria-label') ?? object.textContent?.trim() ?? '');
+    object.replaceWith(image);
+  }
   const stripped='script,noscript,iframe,frame,frameset,object,embed,portal,base,meta,template,foreignObject,animate,animateMotion,animateTransform,set,form,input,select,textarea';
   // Capture script-drawn canvas figures before their scripts are removed.
   const scriptFigures=prepareFigures(document);
