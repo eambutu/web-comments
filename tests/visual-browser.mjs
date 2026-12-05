@@ -149,7 +149,9 @@ try {
       });
       await original.goto(site.url,{waitUntil:'load',timeout:60000});
       await original.waitForLoadState('networkidle',{timeout:15000}).catch(()=>{});
-      if (site.hideOriginal) await original.addStyleTag({content:site.hideOriginal+'{display:none !important}'});
+      // Goodfire's CSP blocks an added style element. Element styles are not blocked.
+      if (site.hideOriginal) await original.evaluate(selector=>document.querySelectorAll(selector)
+        .forEach(node=>node.style.setProperty('display','none','important')),site.hideOriginal);
       step('original loaded');
       await scrollThrough(original,original);
       step('original scrolled');

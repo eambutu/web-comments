@@ -486,3 +486,57 @@ test('script-placed margin notes float beside their markers, and narrow windows 
   assert.ok(css.includes('@media (min-width:1232px){[data-wc-sidenote].sidenote{display:block;position:relative;float:right;clear:right;'));
   assert.ok(css.includes('.footnotes{display:block !important}'));
 });
+
+test('arXiv HTML papers keep layered stylesheets and their <object> SVG figures, drawing large ones as PNG',async t=>{
+  // Reduced from https://arxiv.org/html/2405.14860v3: its stylesheet imports ar5iv and the
+  // theme into cascade layers, and LaTeXML embeds figures with <object type="image/svg+xml">.
+  const url=new URL('https://arxiv.org/html/2405.14860v3');
+  const dir=await mkdtemp(join(tmpdir(),'wc-svg-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const local=join(dir,'local.png');
+  await writeFile(local,png);
+  const dots=Array.from({length:12000},(_,i)=>'<path transform="matrix(1,0,0,-1,'+(i%396)+','+(i%144)+')" d="M-1.5-1.5H1.5V1.5H-1.5Z" fill="#1f77b4"/>').join('\n');
+  const figure=extra=>'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="396pt" height="144pt" viewBox="0 0 396 144">'+
+    extra+'<rect width="396" height="144" fill="#fff"/>'+dots+'</svg>';
+  const large=figure('');
+  assert.ok(large.length>480000);
+  const small='<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>';
+  const files={
+    '/static/papers.css':'@import "/static/ar5iv.css" layer(ar5iv);\n@import "/static/theme.css" layer(arxiv-theme) supports(display:grid) screen;\n@layer ar5iv, arxiv-theme;',
+    '/static/ar5iv.css':'@layer base{.ltx_page_main{max-width:52rem}}',
+    '/static/theme.css':'.ltx_title{color:#222}',
+    '/html/2405.14860v3/large.svg':large,
+    '/html/2405.14860v3/probe.svg':figure('<image href="'+local+'" width="396" height="144"/><image xlink:href = \'file://'+local+'\' width="396" height="144"/>'),
+    '/html/2405.14860v3/small.svg':small,
+  };
+  const source='<html><head><link rel="stylesheet" href="/static/papers.css"></head><body><article class="ltx_document">'+
+    '<h1 class="ltx_title">Not All Language Model Features Are One-Dimensionally Linear</h1><p>Paper text.</p>'+
+    '<figure id="S3.F2"><object type="image/svg+xml" data="2405.14860v3/large.svg" id="S3.F2.g1" class="ltx_graphics" style="width:39.748em;height:14.454em" width="528" height="192"></object></figure>'+
+    '<figure id="S4.F3"><object type="image/svg+xml" data="2405.14860v3/probe.svg" id="S4.F3.g1" width="528" height="192"></object></figure>'+
+    '<figure id="S5.F4"><object data="2405.14860v3/small.svg" id="S5.F4.g1"></object></figure>'+
+    '<object type="application/x-shockwave-flash" data="2405.14860v3/movie.swf"></object></article></body></html>';
+  const audit=new ImportAudit();
+  const result=await articleSnapshots(source,url,async (asset,kind)=>{
+    const body=files[asset.pathname];
+    return body===undefined?null:withBytes(asset,Buffer.from(body),asset.pathname.endsWith('.svg')?'image/svg+xml':'text/css');
+  },audit);
+  const {document}=parseHTML(result.archive.html);
+  const css=Array.from(document.querySelectorAll('style'),style=>style.textContent).join('\n').replace(/\s+/g,' ');
+  assert.match(css,/@layer ar5iv ?\{ ?@layer base ?\{ ?\.ltx_page_main ?\{ ?max-width: ?52rem/);
+  assert.match(css,/@layer arxiv-theme ?\{ ?@supports \(display:grid\) ?\{ ?@media screen ?\{ ?\.ltx_title/);
+  assert.ok(!/@media layer|@import/.test(css));
+  const image=id=>document.getElementById(id);
+  assert.equal(image('S3.F2.g1').localName,'img');
+  assert.equal(image('S3.F2.g1').getAttribute('style'),'width:39.748em;height:14.454em');
+  const pngOf=id=>Buffer.from(image(id).getAttribute('src').replace(/^data:image\/png;base64,/,''),'base64');
+  const drawn=pngOf('S3.F2.g1');
+  assert.ok(drawn.subarray(0,8).equals(png.subarray(0,8)));
+  assert.equal(drawn.readUInt32BE(16),1600);
+  assert.ok(drawn.length<200000);
+  // A local file path in an href never reaches the drawing.
+  assert.ok(pngOf('S4.F3.g1').equals(drawn));
+  assert.match(image('S5.F4.g1').getAttribute('src'),/^data:image\/svg\+xml;base64,/);
+  assert.equal(document.querySelectorAll('object').length,0);
+  assert.equal(observed(audit,'archive','interactive-media').length,1);
+  assert.ok(audit.assets.some(a=>/large\.svg$/.test(a.source) && /Drew the \d+-byte SVG as a PNG/.test(a.detail)));
+});
