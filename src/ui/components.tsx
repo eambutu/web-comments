@@ -168,3 +168,23 @@ export function ViewTabs<T extends string>({label,value,options,onChange,classNa
     </button>)}
   </div>;
 }
+
+// The main area while a page imports or opens, and when an import failed. An import says it keeps
+// going in the background, since the person can open another page meanwhile.
+export function PagePlaceholder({state,title,host,message,action}:{
+  state:'importing'|'opening'|'failed';title:string;host?:string;message?:string;action?:ReactNode;
+}) {
+  if (state==='opening') return <p className="wc-placeholder wc-placeholder-opening" role="status">
+    <StatusIndicator state="saving"/><span>Opening <span className="wc-placeholder-name">{title}</span>…</span>
+  </p>;
+  const failed=state==='failed';
+  return <FloatingSurface className={'wc-placeholder wc-placeholder-'+state} role={failed?'alert':'status'}>
+    <p className="wc-placeholder-state">{failed
+      ? <><span className="wc-status wc-status-incomplete" aria-hidden="true"><span className="wc-dot"/></span>Import failed</>
+      : <><StatusIndicator state="saving"/>Importing</>}</p>
+    <p className="wc-placeholder-title">{title}</p>
+    {host && host!==title && <p className="wc-placeholder-host">{host}</p>}
+    <p className="wc-placeholder-note">{message ?? 'It opens here when it’s ready. You can read other pages meanwhile.'}</p>
+    {action}
+  </FloatingSurface>;
+}
