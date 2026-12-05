@@ -67,7 +67,7 @@ function rasterJob(resvgPath:string) {
     width ??= boxWidth;height ??= boxHeight;
     return width && height && Number.isFinite(width*height)?{width,height}:null;
   }
-  process.on('message',async (source:Uint8Array)=>{
+  process.on('message',async ({source,displayWidth}:{source:Uint8Array,displayWidth?:number})=>{
     let png:Buffer|null=null;
     try {
       const markup=Buffer.from(source.buffer,source.byteOffset,source.byteLength).toString('utf8')
@@ -79,7 +79,8 @@ function rasterJob(resvgPath:string) {
       const dimensions=size(markup);
       if (dimensions) {
         const {width,height}=dimensions;
-        const target=Math.min(maxWidth,Math.max(2*width,minWidth),width*Math.sqrt(maxPixels/(width*height)));
+        // When the page gives the figure's width, twice that is sharp on any screen.
+        const target=Math.min(maxWidth,displayWidth?2*displayWidth:Math.max(2*width,minWidth),width*Math.sqrt(maxPixels/(width*height)));
         // System fonts take most of a second to load. Plotting exports draw text as
         // glyph paths, so load them only for figures with real text.
         const image=await renderAsync(markup,{font:{loadSystemFonts:/<text[\s>]/.test(markup)},logLevel:'off',
@@ -98,7 +99,7 @@ function rasterJob(resvgPath:string) {
 const rasterTimeout=20000,rasterIdle=1000,maxWorkerRss=96*1024*1024;
 let worker:ChildProcess|undefined,idle:NodeJS.Timeout|undefined;
 let drawing:Promise<unknown>=Promise.resolve();
-function draw(source:Buffer) {
+function draw(source:Buffer,displayWidth?:number) {
   clearTimeout(idle);
   if (!worker || worker.exitCode!==null || worker.signalCode) {
     worker=spawn(process.execPath,['-e','('+rasterJob.toString()+')(process.argv[1])',createRequire(import.meta.url).resolve('@resvg/resvg-js')],
@@ -122,7 +123,7 @@ function draw(source:Buffer) {
     const timer=setTimeout(()=>{ child.kill();done(null); },rasterTimeout);
     child.on('message',message);
     child.on('exit',exit);
-    child.send(source);
+    child.send({source,displayWidth});
   });
 }
 function release() {
@@ -130,8 +131,8 @@ function release() {
   idle=setTimeout(()=>{ worker?.kill();worker=undefined; },rasterIdle);
   idle.unref();
 }
-export function rasterizeSvg(source:Buffer) {
-  const result=drawing.then(()=>draw(source)).then(png=>png && rasterMime(png)?png:null,()=>null).finally(release);
+export function rasterizeSvg(source:Buffer,displayWidth?:number) {
+  const result=drawing.then(()=>draw(source,displayWidth)).then(png=>png && rasterMime(png)?png:null,()=>null).finally(release);
   drawing=result.then(()=>undefined);
   return result;
 }
@@ -142,8 +143,18 @@ export function rasterizeSvg(source:Buffer) {
 const maxDocumentElements=100000;
 const maxSvgElements=100000;
 export function documentTooComplex(document:Document) {
-  const svgContent=document.querySelectorAll('svg *').length;
-  const elements=document.querySelectorAll('*').length-svgContent;
+  // Walking is cheaper than selector queries, which match each element in turn.
+  const count=(root:Element)=>{
+    const walker=root.ownerDocument.createTreeWalker(root,1);
+    let total=0;
+    while (walker.nextNode()) total++;
+    return total;
+  };
+  let svgContent=0;
+  for (const svg of document.querySelectorAll('svg')) {
+    if (!svg.parentElement?.closest('svg')) svgContent+=count(svg);
+  }
+  const elements=count(document.documentElement)+1-svgContent;
   return elements>maxDocumentElements ? 'The source exceeded '+maxDocumentElements+' elements outside inline SVG.' :
     svgContent>maxSvgElements ? 'The inline SVG exceeded '+maxSvgElements+' elements.' : null;
 }
