@@ -105,6 +105,7 @@ function usePhone() {
   },[]);
   return phone;
 }
+
 function statusOf(entry:Entry,activity:Activity|undefined,saving:boolean):Status {
   if (saving) return 'saving';
   if (entry.complete===false) return 'incomplete';
@@ -643,7 +644,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       .flatMap(folder=>[{folder,depth},...places(folder.id,depth+1)]);
   }
 
-  return <div className="app">
+  return <div className="app" data-bar={current ? true : undefined}>
     <main className="app-page" aria-label={current?.title ?? open?.snapshot.title ?? 'Saved page'}>
       {canvasId
         ? <Suspense fallback={<div className="app-canvas"><p className="app-canvas-loading" role="status">Opening canvas…</p></div>}>
@@ -686,7 +687,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       {value:'page',label:'Page'},{value:'summary',label:'Summary',icon:<SparkleIcon size="sm"/>},
     ]}/>}
     {store && page && current && view==='page' && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill topInset={topControls} covered={phone && drawerOpen}/>}
-    {current && phone && <div className="app-topbar" aria-hidden="true"/>}
+    {current && <div className="app-topbar" aria-hidden="true"/>}
     {current && (phone
       ? <div className="app-actions app-actions-compact">
         <IconButton label="Page actions" aria-haspopup="menu" aria-expanded={pageMenu} onClick={()=>setPageMenu(shown=>!shown)}>

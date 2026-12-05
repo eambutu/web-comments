@@ -201,12 +201,13 @@ async function verify() {
     assert.equal(manifest.share_target.action,'/library');
     assert.equal((await page.request.get(origin+'/assets/icon-192.png')).status(),200);
 
-    // On a wide screen the floating controls come back.
+    // A wide screen keeps the full bar, with Live page and Share in it, and the page starts below it.
     await page.goto(origin+'/library?document='+ids[0]);
     await page.locator('.app-topbar').waitFor();
     await page.setViewportSize({width:1100,height:800});
-    await page.locator('.app-topbar').waitFor({state:'detached'});
     await page.getByText('Live page').waitFor();
+    await page.locator('.app-topbar').waitFor();
+    assert.equal(await page.locator('.app-page').evaluate(node=>node.getBoundingClientRect().top),52,'the page starts below the bar');
   } finally {
     await browser?.close();
     service.kill();
