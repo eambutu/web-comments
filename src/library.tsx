@@ -101,6 +101,82 @@ function usePhone() {
   },[]);
   return phone;
 }
+
+// Two prototypes for the top controls, to compare before picking one. Open /library?topbar=bar or ?topbar=autohide;
+// the choice is remembered on this browser.
+//   bar: one full-width bar holds My Pages, the tabs and the page actions, and the page starts below it.
+//   autohide: the controls float over the page but slide away while reading. They come back when the
+//   pointer nears the top, when the page scrolls up (the touch fallback), and while a menu or the drawer is open.
+type TopbarMode='bar'|'autohide';
+const topbarKey='wc-topbar-mode';
+function topbarMode():TopbarMode {
+  const asked=new URLSearchParams(location.search).get('topbar');
+  if (asked==='bar' || asked==='autohide') {try {localStorage.setItem(topbarKey,asked);} catch {} return asked;}
+  try {return localStorage.getItem(topbarKey)==='autohide'?'autohide':'bar';} catch {return 'bar';}
+}
+// How close to the top the pointer has to come, in pixels, and how far a scroll has to go before the controls react.
+const controlsSelector='.app-tabs,.app-actions,.wc-drawer-tab';
+const revealZone=72,scrollSlack=6;
+function useAutoHide(enabled:boolean,pinned:boolean,watch:unknown) {
+  const [hidden,setHidden]=useState(false);
+  const pin=useRef(pinned);
+  pin.current=pinned;
+  useEffect(()=>{if (pinned) setHidden(false);},[pinned]);
+  useEffect(()=>{
+    if (!enabled) {setHidden(false);return;}
+    let timer=0,near=false;
+    const offsets=new WeakMap<object,number>();
+    const show=()=>{clearTimeout(timer);timer=0;setHidden(false);};
+    const hideSoon=(ms:number)=>{
+      clearTimeout(timer);
+      timer=window.setTimeout(()=>{if (!pin.current && !near && !document.activeElement?.closest(controlsSelector)) setHidden(true);},ms);
+    };
+    // Shown at first, so people learn where the controls live, then out of the way.
+    show();hideSoon(1600);
+    const moved=(event:MouseEvent)=>{
+      const top=(event.view && event.view!==window ? event.view.frameElement?.getBoundingClientRect().top : 0) ?? 0;
+      const wasNear=near;
+      near=event.clientY+top<revealZone;
+      if (near) show();
+      else if (wasNear) hideSoon(500);
+    };
+    const scrolled=(event:Event)=>{
+      // The frame's document belongs to another window, so `instanceof Document` misses it.
+      const target=event.target as Node;
+      const node=target.nodeType===Node.DOCUMENT_NODE ? (target as Document).scrollingElement : target as Element;
+      if (!node || node.closest?.('.wc-drawer,.app-menu,.wc-card-surface')) return;
+      const y=node.scrollTop,last=offsets.get(node);
+      if (last===undefined) {offsets.set(node,y);return;}
+      if (Math.abs(y-last)<scrollSlack) return;
+      offsets.set(node,y);
+      if (y<last) {show();hideSoon(2500);}
+      else if (!near && !pin.current) {clearTimeout(timer);setHidden(true);}
+    };
+    const focused=(event:FocusEvent)=>{if ((event.target as Element|null)?.closest?.(controlsSelector)) show();};
+    const blurred=()=>hideSoon(800);
+    // The saved page is a same-origin frame, so its pointer and scroll events are read there too.
+    const docs:Document[]=[document];
+    for (const frame of document.querySelectorAll<HTMLIFrameElement>('iframe.article-archive')) {
+      if (frame.contentDocument) docs.push(frame.contentDocument);
+    }
+    for (const doc of docs) {
+      doc.addEventListener('mousemove',moved,{passive:true});
+      doc.addEventListener('scroll',scrolled,{capture:true,passive:true});
+    }
+    document.addEventListener('focusin',focused);
+    document.addEventListener('focusout',blurred);
+    return ()=>{
+      clearTimeout(timer);
+      for (const doc of docs) {
+        doc.removeEventListener('mousemove',moved);
+        doc.removeEventListener('scroll',scrolled,{capture:true});
+      }
+      document.removeEventListener('focusin',focused);
+      document.removeEventListener('focusout',blurred);
+    };
+  },[enabled,watch]);
+  return enabled && hidden && !pinned;
+}
 function statusOf(entry:Entry,activity:Activity|undefined,saving:boolean):Status {
   if (saving) return 'saving';
   if (entry.complete===false) return 'incomplete';
@@ -141,6 +217,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
   const [pageMenu,setPageMenu]=useState(false);
   const [drawerOpen,setDrawerOpen]=useState(false);
   const phone=usePhone();
+  const [topbar]=useState(topbarMode);
   const [icons,setIcons]=useState<Map<string,string|null>>(new Map());
   const [folders,setFolders]=useState<Folder[]>([]);
   const [openFolders,setOpenFolders]=useState<Set<string>>(storedOpenFolders);
@@ -607,7 +684,9 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       .flatMap(folder=>[{folder,depth},...places(folder.id,depth+1)]);
   }
 
-  return <div className="app">
+  const fullBar=!!current && (phone || topbar==='bar');
+  const controlsHidden=useAutoHide(topbar==='autohide' && !!current,drawerOpen || pageMenu || copied || !!menu,page);
+  return <div className="app" data-topbar={topbar} data-bar={fullBar || undefined} data-controls={controlsHidden?'hidden':undefined}>
     <main className="app-page" aria-label={current?.title ?? open?.snapshot.title ?? 'Saved page'}>
       {canvasId
         ? <Suspense fallback={<div className="app-canvas"><p className="app-canvas-loading" role="status">Opening canvas…</p></div>}>
@@ -638,7 +717,7 @@ function Workspace({db,owner,origin,tldrawLicenseKey}:{db:SupabaseClient;owner:s
       {value:'page',label:'Page'},{value:'summary',label:'Summary',icon:<SparkleIcon size="sm"/>},
     ]}/>}
     {store && page && current && view==='page' && <PageComments key={open!.key} adapter={adapter} prepare={prepare} store={store} source={open!.snapshot.source} alwaysShowPill topInset={topControls} covered={phone && drawerOpen}/>}
-    {current && phone && <div className="app-topbar" aria-hidden="true"/>}
+    {fullBar && <div className="app-topbar" aria-hidden="true"/>}
     {current && (phone
       ? <div className="app-actions app-actions-compact">
         <IconButton label="Page actions" aria-haspopup="menu" aria-expanded={pageMenu} onClick={()=>setPageMenu(shown=>!shown)}>

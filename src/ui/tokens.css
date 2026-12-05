@@ -141,4 +141,5 @@
   --wc-z-dialog: 50;
 
   --wc-motion: 120ms ease;
+  --wc-motion-slide: 200ms ease;
 }

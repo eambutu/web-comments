@@ -201,12 +201,27 @@ async function verify() {
     assert.equal(manifest.share_target.action,'/library');
     assert.equal((await page.request.get(origin+'/assets/icon-192.png')).status(),200);
 
-    // On a wide screen the floating controls come back.
-    await page.goto(origin+'/library?document='+ids[0]);
+    // With ?topbar=bar a wide screen keeps the full bar, with Live page and Share in it.
+    await page.goto(origin+'/library?topbar=bar&document='+ids[0]);
     await page.locator('.app-topbar').waitFor();
     await page.setViewportSize({width:1100,height:800});
-    await page.locator('.app-topbar').waitFor({state:'detached'});
     await page.getByText('Live page').waitFor();
+    await page.locator('.app-topbar').waitFor();
+    assert.equal(await page.locator('.app-page').evaluate(node=>node.getBoundingClientRect().top),52,'the page starts below the bar');
+
+    // With ?topbar=autohide the controls float on a wide screen, slide away while reading, and return on scroll up.
+    await page.goto(origin+'/library?topbar=autohide&document='+ids[0]);
+    await page.getByText('Live page').waitFor();
+    await page.locator('.app-topbar').waitFor({state:'detached'});
+    await page.locator('.app[data-controls="hidden"]').waitFor();
+    const scrollPage=pixels=>page.evaluate(pixels=>{
+      const frame=document.querySelector('iframe.article-archive');
+      (frame?.contentWindow ?? document.querySelector('.app-page-scroll')).scrollBy({top:pixels});
+    },pixels);
+    await scrollPage(400);
+    await page.waitForTimeout(150);
+    await scrollPage(-100);
+    await page.locator('.app:not([data-controls])').waitFor();
   } finally {
     await browser?.close();
     service.kill();
